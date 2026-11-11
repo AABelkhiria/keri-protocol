@@ -26,6 +26,10 @@ name = "stream"
 harness = false
 
 [[bench]]
+name = "exchange"
+harness = false
+
+[[bench]]
 name = "threshold"
 harness = false
 
