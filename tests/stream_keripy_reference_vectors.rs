@@ -271,7 +271,7 @@ fn extracted(attachments: &Attachments) -> Result<Expected, Box<dyn Error>> {
         pathed_material: attachments
             .pathed_material()
             .iter()
-            .map(|material| Ok(String::from_utf8(material.clone())?))
+            .map(|material| Ok(String::from_utf8(material.raw().to_vec())?))
             .collect::<Result<_, Box<dyn Error>>>()?,
     })
 }
