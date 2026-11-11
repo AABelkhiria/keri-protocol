@@ -30,7 +30,8 @@
 //!
 //! Groups a key event log never carries, SAD path signature groups (`-J`, `-K`) and ESSR payloads
 //! (`-Z`), are refused with [`StreamError::UnsupportedGroup`] rather than skipped: dropping a
-//! signature group silently would turn a signed message into an unsigned one. Pathed material
+//! signature group silently would turn a signed message into an unsigned one. keripy's parser
+//! refuses `-K` and the `-J` its own writer produces, and drops the one `-J` layout it reads. Pathed material
 //! (`-L`) belongs to exchange messages. keripy keeps it opaque at this layer, so a group is kept
 //! whole as a [`PathedMaterial`] and split only when its consumer asks.
 //!

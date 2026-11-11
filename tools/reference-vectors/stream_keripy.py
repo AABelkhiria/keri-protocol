@@ -27,7 +27,7 @@ from keri.core.signing import Signer
 
 from reference import REFERENCE_SHA, REFERENCE_VERSION
 
-GENERATED_ON = "2026-10-22"
+GENERATED_ON = "2026-11-11"
 
 # The exact inception event and controller signature pinned in fixtures/attachment/v1.json and
 # fixtures/attachment-keripy/v1.json, reused verbatim so the three fixtures describe one message.
@@ -321,8 +321,28 @@ def main():
         ]),
     ]
 
+    # SAD path signature groups. ``proofize`` writes two layouts and keripy's parser reads neither;
+    # the one layout it does read, a root group of groups, it extracts and hands to no processor.
+    path_group = (Pather(path=["a"]), Prefixer(qb64=serder.pre), Seqner(sn=0), Saider(qb64=serder.said), [controller])
+    other_group = (Pather(path=["b"]), *path_group[1:])
+    one_path = bytes(eventing.proofize(sadtsgs=[path_group]))
+    two_paths = bytes(eventing.proofize(sadtsgs=[path_group, other_group]))
+    rooted_paths = counter("SadPathSigGroups", 1) + Pather(bext="-").qb64b + one_path
+    rooted_stream = serder.raw + messagize(sigers=[controller]) + rooted_paths
+    dropped = [{
+        "name": "root_sad_path_signature_group",
+        "raw": rooted_stream.decode(),
+        "raw_hex": rooted_stream.hex(),
+        "keripy_dispatch": drive(rooted_stream),
+        "rust_error_category": "UnsupportedGroup",
+    }]
+
     event = serder.raw
     rejected = [
+        rejected_case("sad_path_signature_group_as_proofize_writes_one",
+                      event + messagize(sigers=[controller]) + one_path, "UnsupportedGroup"),
+        rejected_case("root_sad_path_signature_groups_as_proofize_writes_two",
+                      event + messagize(sigers=[controller]) + two_paths, "UnsupportedGroup"),
         rejected_case("stream_starts_with_counter",
                       counter("ControllerIdxSigs", 1) + controller.qb64b + event, "UnexpectedStreamStart"),
         rejected_case("big_attachment_group",
@@ -360,6 +380,7 @@ def main():
         },
         "cases": cases,
         "rejected_cases": rejected,
+        "dropped_cases": dropped,
     }
 
     output = pathlib.Path(__file__).resolve().parents[2] / "fixtures" / "stream-keripy" / "v1.json"

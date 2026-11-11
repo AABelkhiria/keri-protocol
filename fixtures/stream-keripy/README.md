@@ -3,7 +3,7 @@
 - Fixture schema: `v1`
 - Upstream: `https://github.com/WebOfTrust/keripy.git`
 - Commit: `4ce4cc79e06653f77342be1bf604086b89b1f090` (release `1.3.6`, the latest KERI v1 release)
-- Generated: 2026-10-22
+- Generated: 2026-11-11
 - Sources: `src/keri/core/parsing.py` (`Parser.msgParsator`), `src/keri/core/eventing.py`
   (`messagize`, `receipt`, `reply`, `query`), `src/keri/core/counting.py` (`CtrDex_1_0`)
 - Binary fields: `raw_hex` is the lowercase hexadecimal UTF-8 encoding of the exact stream bytes;
@@ -65,13 +65,24 @@ couples as a first-seen record, while `-I` triples and `-L` material are kept fo
 kinds. `keripy_dispatch` therefore proves acceptance for every group and extraction for the ones
 keripy forwards.
 
-`rejected_cases` records six streams keripy refuses: a stream opening with a counter
+`rejected_cases` records eight streams keripy refuses: a stream opening with a counter
 (`ColdStartError`), the big attachment group `-0V` that `msgParsator` does not read
 (`UnexpectedCountCodeError`), a `-B` group where a `-H` group requires `-A`
 (`UnexpectedCountCodeError`), a pipelined frame that ends before its signature and one that holds
 no counter (`SizedGroupError`), and a controller signature cut short, on which keripy's parser
 yields for more bytes rather than failing (recorded as `WaitingForBytes`, the generator's name for
 that state).
+
+Two of the eight are SAD path signature groups exactly as keripy's own `proofize` writes them: one
+path as `-J`, path, signature group, which the parser refuses because it expects another `-J` where
+the signature group starts (`UnexpectedCountCodeError`), and two paths under `-K`, which the parser
+does not read at all (`UnexpectedCountCodeError`). The Rust parser refuses both as an unsupported
+group.
+
+`dropped_cases` records the one layout keripy does read: a `-J` group holding a root path and then
+`-J` groups. keripy extracts the signatures and hands them to no processor, so `keripy_dispatch`
+shows the event arriving with its controller signature alone. The Rust parser refuses the stream
+instead: a signature group it will not report is one it will not swallow.
 
 One keripy behaviour is recorded here rather than as a case: a `-C` receipt couple cut short makes
 `msgParsator` loop forever, because the shortage `yield` inside `_nonTransReceiptCouples` is

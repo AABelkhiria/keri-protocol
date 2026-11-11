@@ -26,6 +26,16 @@ struct Fixture {
     material: Material,
     cases: Vec<Case>,
     rejected_cases: Vec<RejectedCase>,
+    dropped_cases: Vec<DroppedCase>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DroppedCase {
+    name: String,
+    raw: String,
+    raw_hex: String,
+    keripy_dispatch: Vec<Dispatch>,
+    rust_error_category: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -514,7 +524,7 @@ fn what_keripy_dispatched_is_what_the_parser_extracted() -> Result<(), Box<dyn E
 #[test]
 fn keripy_rejections_map_to_stable_rust_error_categories() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
-    assert_eq!(fixture.rejected_cases.len(), 6);
+    assert_eq!(fixture.rejected_cases.len(), 8);
     for case in &fixture.rejected_cases {
         let raw = decode_hex(&case.raw_hex)?;
         assert_eq!(
@@ -538,5 +548,25 @@ fn keripy_rejections_map_to_stable_rust_error_categories() -> Result<(), Box<dyn
         };
         assert!(matches, "rejected case {} produced {error:?}", case.name);
     }
+    Ok(())
+}
+
+#[test]
+fn a_signature_group_keripy_reads_and_drops_is_refused() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    let [case] = fixture.dropped_cases.as_slice() else {
+        return Err("expected one dropped case".into());
+    };
+    assert_eq!(decode_hex(&case.raw_hex)?, case.raw.as_bytes(), "{}", case.name);
+    // keripy accepted the message and gave its event processor the controller signature alone.
+    let [dispatch] = case.keripy_dispatch.as_slice() else {
+        return Err("expected one dispatch".into());
+    };
+    assert_eq!(dispatch.method, "processEvent");
+    assert_eq!(case.rust_error_category, "UnsupportedGroup");
+    assert!(matches!(
+        parse_stream(case.raw.as_bytes()),
+        Err(StreamError::UnsupportedGroup { code }) if code == "-J"
+    ));
     Ok(())
 }
