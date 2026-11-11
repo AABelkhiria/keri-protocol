@@ -15,6 +15,11 @@
 //! This module ports the pure `exchange(...)` function of `src/keri/app/exchanging.ts`. The
 //! `Exchanges` class around it is transport, and the typed route table belongs to the client;
 //! neither lives here.
+//!
+//! Reading is the inverse: [`ExchangeMessage::from_serialized`] checks a received `exn` as keripy's
+//! `SerderKERI` does, and [`ExchangeMessage::embedded`] hands each embedded message back with the
+//! attachments its pathed material group carried, as `cloneMessage` in keripy's
+//! `src/keri/peer/exchanging.py` does.
 
 use keri_cesr::counter::{Counter, CounterCode};
 use keri_cesr::crypto::digest::DigestAlgorithm;
@@ -26,8 +31,11 @@ use crate::event::kind::EventKind;
 use crate::event::reply::{MAX_ROUTE_BYTES, ROUTE_LABEL, TIMESTAMP_LABEL};
 use crate::event::timestamp::Timestamp;
 use crate::prefix::IdentifierPrefix;
-use crate::said::{DEFAULT_SAID_LABEL, Said};
-use crate::serialization::{IDENTIFIER_LABEL, KIND_LABEL, SAID_LABEL, Sad, SadValue, SerializedEvent, VERSION_LABEL};
+use crate::said::{DEFAULT_SAID_LABEL, Said, SaidVerification};
+use crate::serialization::{
+    IDENTIFIER_LABEL, KIND_LABEL, Protocol, SAID_LABEL, Sad, SadValue, SerializedEvent, VERSION_LABEL,
+};
+use crate::stream::PathedMaterial;
 
 /// Field label naming the message's recipient.
 pub const RECIPIENT_LABEL: &str = "rp";
@@ -37,6 +45,21 @@ pub const PRIOR_LABEL: &str = "p";
 pub const MODIFIERS_LABEL: &str = "q";
 /// Field label carrying the block of embedded messages.
 pub const EMBEDS_LABEL: &str = "e";
+
+/// The fields of an exchange message, in the only order keripy accepts.
+const FIELD_LABELS: [&str; 11] = [
+    VERSION_LABEL,
+    KIND_LABEL,
+    SAID_LABEL,
+    IDENTIFIER_LABEL,
+    RECIPIENT_LABEL,
+    PRIOR_LABEL,
+    TIMESTAMP_LABEL,
+    ROUTE_LABEL,
+    MODIFIERS_LABEL,
+    ANCHORS_LABEL,
+    EMBEDS_LABEL,
+];
 
 /// Largest embed label this builder accepts, in bytes.
 ///
@@ -147,6 +170,71 @@ pub struct ExchangeMessage {
 }
 
 impl ExchangeMessage {
+    /// Reads a received exchange message, checking its kind, field layout and SAID.
+    ///
+    /// The transposed attachments arrive separately, as the pathed material groups behind the
+    /// message in its stream, so [`Self::attachments`] is empty on a message read this way; pass
+    /// the groups to [`Self::embedded`].
+    ///
+    /// The sender, recipient and prior are kept as written: keripy does not validate them on an
+    /// `exn`, and an empty recipient or prior is how it writes an absent one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventError::UnexpectedKind`] for another message kind or protocol,
+    /// [`EventError::UnexpectedFieldLayout`] when the fields are not exactly
+    /// `v, t, d, i, rp, p, dt, r, q, a, e` in that order, [`EventError::UnexpectedFieldShape`] when
+    /// a field has the wrong shape, [`EventError::RouteTooLong`] for an overlong route, and layered
+    /// [`EventError::Said`] failures when `d` is malformed or does not match the message.
+    pub fn from_serialized(serialized: SerializedEvent) -> Result<Self, EventError> {
+        let fields = serialized.sad();
+        let kind = fields.get_text(KIND_LABEL).unwrap_or_default();
+        if kind != EventKind::Exchange.as_str() || serialized.protocol() != Protocol::Keri {
+            return Err(EventError::UnexpectedKind {
+                expected: EventKind::Exchange,
+                found: bounded_label(kind),
+            });
+        }
+        let labels: Vec<&str> = fields.entries().map(|(label, _)| label).collect();
+        if labels != FIELD_LABELS {
+            return Err(EventError::UnexpectedFieldLayout {
+                expected: "v, t, d, i, rp, p, dt, r, q, a, e",
+                found: bounded_label(&labels.join(", ")),
+            });
+        }
+        for label in [
+            IDENTIFIER_LABEL,
+            RECIPIENT_LABEL,
+            PRIOR_LABEL,
+            TIMESTAMP_LABEL,
+            ROUTE_LABEL,
+        ] {
+            if fields.get_text(label).is_none() {
+                return Err(EventError::UnexpectedFieldShape { label });
+            }
+        }
+        for label in [MODIFIERS_LABEL, EMBEDS_LABEL] {
+            if fields.get(label).and_then(SadValue::as_map).is_none() {
+                return Err(EventError::UnexpectedFieldShape { label });
+            }
+        }
+        let route = fields.get_text(ROUTE_LABEL).unwrap_or_default();
+        if route.len() > MAX_ROUTE_BYTES {
+            return Err(EventError::RouteTooLong { length: route.len() });
+        }
+        let said = serialized
+            .said()
+            .ok_or(EventError::UnexpectedFieldShape { label: SAID_LABEL })
+            .and_then(|text| Said::from_qb64(text).map_err(EventError::said))?;
+        said.verify(fields, DEFAULT_SAID_LABEL, SaidVerification::strict())
+            .map_err(EventError::said)?;
+        Ok(Self {
+            serialized,
+            said,
+            attachments: Vec::new(),
+        })
+    }
+
     /// Returns the exact serialized message bytes.
     #[must_use]
     pub fn raw(&self) -> &[u8] {
@@ -198,10 +286,139 @@ impl ExchangeMessage {
         self.sad().get_text(RECIPIENT_LABEL)
     }
 
+    /// Returns the SAID of the exchange message this one answers, if it names one.
+    #[must_use]
+    pub fn prior(&self) -> Option<&str> {
+        self.sad().get_text(PRIOR_LABEL).filter(|prior| !prior.is_empty())
+    }
+
+    /// Returns when the sender stamped the message, as written.
+    #[must_use]
+    pub fn timestamp(&self) -> Option<&str> {
+        self.sad().get_text(TIMESTAMP_LABEL)
+    }
+
+    /// Borrows the route modifiers.
+    #[must_use]
+    pub fn modifiers(&self) -> Option<&Sad> {
+        self.sad().get(MODIFIERS_LABEL).and_then(SadValue::as_map)
+    }
+
+    /// Borrows the attributes: a block of fields, or the SAID of a payload carried elsewhere.
+    #[must_use]
+    pub fn attributes(&self) -> Option<&SadValue> {
+        self.sad().get(ANCHORS_LABEL)
+    }
+
+    /// Borrows the embeds block, which ends with its own SAID when it is not empty.
+    #[must_use]
+    pub fn embeds(&self) -> Option<&Sad> {
+        self.sad().get(EMBEDS_LABEL).and_then(SadValue::as_map)
+    }
+
+    /// Pairs each embedded message with the attachments `pathed` carries for it, in embed order.
+    ///
+    /// A group whose path lies outside the embeds block, or names the block itself, is ignored, and
+    /// when two groups address one embed the later replaces the earlier, both as keripy's
+    /// `cloneMessage` reads them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EventError::Cesr`] for a group that does not open with an attachment path,
+    /// [`EventError::UnknownEmbedLabel`] for a path naming an embed the message does not carry,
+    /// [`EventError::NestedEmbedPath`] for a path below an embed,
+    /// [`EventError::UnexpectedFieldShape`] when an embed is not a block of fields, and a layered
+    /// [`EventError::Sad`] when one cannot be serialized.
+    pub fn embedded(&self, pathed: &[PathedMaterial]) -> Result<Vec<EmbeddedMessage>, EventError> {
+        let mut embedded = Vec::new();
+        for (label, value) in self.embeds().into_iter().flat_map(Sad::entries) {
+            if label == DEFAULT_SAID_LABEL {
+                continue;
+            }
+            let sad = value
+                .as_map()
+                .ok_or(EventError::UnexpectedFieldShape { label: EMBEDS_LABEL })?;
+            embedded.push(EmbeddedMessage {
+                label: label.to_owned(),
+                raw: sad.to_json_bytes().map_err(EventError::sad)?,
+                sad: sad.clone(),
+                attachments: Vec::new(),
+            });
+        }
+        for material in pathed {
+            let (path, attachments) = material.split_path().map_err(EventError::cesr)?;
+            let [block, rest @ ..] = path.components() else {
+                continue;
+            };
+            if block.as_str() != EMBEDS_LABEL {
+                continue;
+            }
+            match rest {
+                [] => {}
+                [label] => {
+                    let embed = embedded
+                        .iter_mut()
+                        .find(|embed| embed.label == label.as_str())
+                        .ok_or_else(|| EventError::UnknownEmbedLabel {
+                            label: bounded_label(label.as_str()),
+                        })?;
+                    embed.attachments = attachments.to_vec();
+                }
+                _ => {
+                    return Err(EventError::NestedEmbedPath {
+                        path: bounded_label(&path.text().map_err(EventError::cesr)?),
+                    });
+                }
+            }
+        }
+        Ok(embedded)
+    }
+
     /// Splits the message into its serialized event and transposed attachments.
     #[must_use]
     pub fn into_parts(self) -> (SerializedEvent, Vec<u8>) {
         (self.serialized, self.attachments)
+    }
+}
+
+/// One message an exchange embeds, with the attachments that arrived for it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EmbeddedMessage {
+    label: String,
+    raw: Vec<u8>,
+    sad: Sad,
+    attachments: Vec<u8>,
+}
+
+impl EmbeddedMessage {
+    /// Returns the field label the message is embedded under.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// Returns the embedded message's bytes, exactly as they sit inside the exchange.
+    #[must_use]
+    pub fn raw(&self) -> &[u8] {
+        &self.raw
+    }
+
+    /// Borrows the embedded message's fields.
+    #[must_use]
+    pub const fn sad(&self) -> &Sad {
+        &self.sad
+    }
+
+    /// Returns the attachments addressed to this embed, empty when none were.
+    #[must_use]
+    pub fn attachments(&self) -> &[u8] {
+        &self.attachments
+    }
+
+    /// Returns the message followed by its attachments, the stream a parser reads it from.
+    #[must_use]
+    pub fn stream(&self) -> Vec<u8> {
+        [self.raw.as_slice(), self.attachments.as_slice()].concat()
     }
 }
 
@@ -462,7 +679,6 @@ fn transpose(label: &str, attachment: &[u8]) -> Result<Vec<u8>, EventError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::said::SaidVerification;
     use std::error::Error;
 
     const SENDER: &str = "EIflL4H4134zYoRM6ls6Q086RLC_BhfNFh5uk-WxvhsL";
@@ -805,6 +1021,197 @@ mod tests {
             Err(EventError::DuplicateEmbedLabel { label }) => assert_eq!(label.chars().count(), 32),
             other => return Err(format!("unexpected result {other:?}").into()),
         }
+        Ok(())
+    }
+    /// Re-serializes `built` with `change` applied and a fresh SAID, so only the change is wrong.
+    fn reshaped(
+        built: &ExchangeMessage,
+        change: impl FnOnce(&Sad) -> Result<Sad, Box<dyn Error>>,
+    ) -> Result<SerializedEvent, Box<dyn Error>> {
+        let changed = change(built.sad())?;
+        let (_, completed) = Said::compute(&changed, DigestAlgorithm::Blake3_256, DEFAULT_SAID_LABEL)?.into_parts();
+        Ok(SerializedEvent::from_sad(completed)?)
+    }
+
+    fn with_field(sad: &Sad, target: &str, value: &SadValue) -> Result<Sad, Box<dyn Error>> {
+        let mut changed = Sad::new();
+        for (label, existing) in sad.entries() {
+            let value = if label == target {
+                value.clone()
+            } else {
+                existing.clone()
+            };
+            changed.insert(label.to_owned(), value)?;
+        }
+        Ok(changed)
+    }
+
+    /// A pathed material group addressing an empty signature group to `path`.
+    fn group(path: &[&str]) -> Result<String, Box<dyn Error>> {
+        let body = format!("{}-AAA", SadPath::from_components(path)?.qb64()?);
+        let quadlets = u32::try_from(body.len() / 4)?;
+        Ok(format!(
+            "{}{body}",
+            Counter::new(CounterCode::PATHED_MATERIAL_QUADLETS, quadlets)?.qb64()?
+        ))
+    }
+
+    fn pathed(groups: &str) -> Result<Vec<PathedMaterial>, Box<dyn Error>> {
+        Ok(crate::stream::Attachments::from_bytes(groups.as_bytes())?
+            .pathed_material()
+            .to_vec())
+    }
+
+    #[test]
+    fn a_built_message_reads_back_with_its_embed() -> Result<(), Box<dyn Error>> {
+        let embed = ExchangeEmbed::new("vcp", &embedded()?)?.with_attachment(ATTACHMENT)?;
+        let built = builder()?.prior(Said::from_qb64(SENDER)?).embeds(vec![embed]).build()?;
+
+        let read = ExchangeMessage::from_serialized(built.serialized().clone())?;
+        assert_eq!(read.said(), built.said());
+        assert_eq!(read.prior(), Some(SENDER));
+        assert_eq!(read.timestamp(), Some(STAMP));
+        assert_eq!(read.attachments(), [] as [u8; 0]);
+
+        let groups = String::from_utf8(built.attachments().to_vec())?;
+        let embeds = read.embedded(&pathed(&groups)?)?;
+        let [only] = embeds.as_slice() else {
+            return Err("expected one embed".into());
+        };
+        assert_eq!(only.label(), "vcp");
+        assert_eq!(only.raw(), VCP.as_bytes());
+        assert_eq!(only.attachments(), ATTACHMENT.as_bytes());
+        assert_eq!(only.stream(), format!("{VCP}{ATTACHMENT}").as_bytes());
+        Ok(())
+    }
+
+    #[test]
+    fn an_absent_prior_reads_as_none() -> Result<(), Box<dyn Error>> {
+        let built = builder()?.build()?;
+        let read = ExchangeMessage::from_serialized(built.serialized().clone())?;
+        assert_eq!(read.prior(), None);
+        assert_eq!(read.embedded(&[])?, []);
+        Ok(())
+    }
+
+    #[test]
+    fn another_kind_of_message_is_refused() -> Result<(), Box<dyn Error>> {
+        let built = builder()?.build()?;
+        let reply = reshaped(&built, |sad| with_field(sad, KIND_LABEL, &SadValue::text("rpy")))?;
+        assert!(matches!(
+            ExchangeMessage::from_serialized(reply),
+            Err(EventError::UnexpectedKind { .. })
+        ));
+        let credential = reshaped(&built, |sad| {
+            with_field(sad, VERSION_LABEL, &SadValue::text("ACDC10JSON000000_"))
+        })?;
+        assert!(matches!(
+            ExchangeMessage::from_serialized(credential),
+            Err(EventError::UnexpectedKind { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_field_of_the_wrong_shape_is_refused() -> Result<(), Box<dyn Error>> {
+        let built = builder()?.build()?;
+        for label in [
+            IDENTIFIER_LABEL,
+            RECIPIENT_LABEL,
+            PRIOR_LABEL,
+            TIMESTAMP_LABEL,
+            ROUTE_LABEL,
+        ] {
+            let changed = reshaped(&built, |sad| with_field(sad, label, &SadValue::Map(Sad::new())))?;
+            assert!(
+                matches!(
+                    ExchangeMessage::from_serialized(changed),
+                    Err(EventError::UnexpectedFieldShape { label: found }) if found == label
+                ),
+                "{label}"
+            );
+        }
+        for label in [MODIFIERS_LABEL, EMBEDS_LABEL] {
+            let changed = reshaped(&built, |sad| with_field(sad, label, &SadValue::text("")))?;
+            assert!(
+                matches!(
+                    ExchangeMessage::from_serialized(changed),
+                    Err(EventError::UnexpectedFieldShape { label: found }) if found == label
+                ),
+                "{label}"
+            );
+        }
+        // The attributes may be a SAID instead of a block.
+        let said = reshaped(&built, |sad| with_field(sad, ANCHORS_LABEL, &SadValue::text(SENDER)))?;
+        let read = ExchangeMessage::from_serialized(said)?;
+        assert_eq!(read.attributes().and_then(SadValue::as_text), Some(SENDER));
+        Ok(())
+    }
+
+    #[test]
+    fn an_overlong_route_is_refused_on_reading_too() -> Result<(), Box<dyn Error>> {
+        let built = builder()?.build()?;
+        let route = "/".repeat(MAX_ROUTE_BYTES + 1);
+        let changed = reshaped(&built, |sad| with_field(sad, ROUTE_LABEL, &SadValue::text(route)))?;
+        assert!(matches!(
+            ExchangeMessage::from_serialized(changed),
+            Err(EventError::RouteTooLong { length }) if length == MAX_ROUTE_BYTES + 1
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_said_that_does_not_match_is_refused() -> Result<(), Box<dyn Error>> {
+        let built = builder()?.build()?;
+        let changed = with_field(built.sad(), ROUTE_LABEL, &SadValue::text("/multisig/rot"))?;
+        let tampered = SerializedEvent::from_sad(changed)?;
+        assert!(matches!(
+            ExchangeMessage::from_serialized(tampered),
+            Err(EventError::Said { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn pathed_material_that_is_not_an_embeds_attachment_is_refused() -> Result<(), Box<dyn Error>> {
+        let embed = ExchangeEmbed::new("vcp", &embedded()?)?;
+        let built = builder()?.embeds(vec![embed]).build()?;
+        let read = ExchangeMessage::from_serialized(built.serialized().clone())?;
+
+        // A group that opens with a signature counter instead of a path.
+        assert!(matches!(
+            read.embedded(&pathed("-LAB-AAA")?),
+            Err(EventError::Cesr { .. })
+        ));
+        // The embeds block's own SAID is not an embed.
+        assert!(matches!(
+            read.embedded(&pathed(&group(&["e", "d"])?)?),
+            Err(EventError::UnknownEmbedLabel { label }) if label == "d"
+        ));
+        assert!(matches!(
+            read.embedded(&pathed(&group(&["e", "vcp", "s"])?)?),
+            Err(EventError::NestedEmbedPath { .. })
+        ));
+        // A path elsewhere in the message is not this reader's to judge.
+        let [only] = read
+            .embedded(&pathed(&group(&["a", "i"])?)?)?
+            .try_into()
+            .map_err(|_| "one embed")?;
+        assert_eq!(only.attachments(), [] as [u8; 0]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_embed_that_is_not_a_block_is_refused() -> Result<(), Box<dyn Error>> {
+        let built = builder()?.build()?;
+        let mut block = Sad::new();
+        block.insert("vcp", SadValue::text("not a message"))?;
+        let changed = reshaped(&built, |sad| with_field(sad, EMBEDS_LABEL, &SadValue::Map(block)))?;
+        let read = ExchangeMessage::from_serialized(changed)?;
+        assert!(matches!(
+            read.embedded(&[]),
+            Err(EventError::UnexpectedFieldShape { label: EMBEDS_LABEL })
+        ));
         Ok(())
     }
 }
