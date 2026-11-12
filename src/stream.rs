@@ -525,6 +525,9 @@ impl Attachments {
     }
 
     /// Returns the pathed material groups (`-L`), in stream order.
+    ///
+    /// Changed incompatibly in 0.2.1: it returned each group's raw bytes as `&[Vec<u8>]` before.
+    /// [`PathedMaterial::raw`] gives those bytes.
     #[must_use]
     pub fn pathed_material(&self) -> &[PathedMaterial] {
         &self.pathed_material
