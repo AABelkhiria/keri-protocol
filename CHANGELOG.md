@@ -3,6 +3,21 @@
 > Following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 > and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-11-12
+
+### Added
+
+- `event::exchange`: `ExchangeMessage::from_serialized` reads a received `exn`, and
+  `ExchangeMessage::embedded` returns each embedded message with the attachments its pathed
+  material carried, verified against keripy's `Exchanger` and `cloneMessage`.
+- `stream`: `PathedMaterial`, a pathed material group that splits into its path and material.
+- `EventError::UnknownEmbedLabel` and `EventError::NestedEmbedPath`.
+
+### Changed
+
+- `stream::Attachments::pathed_material` returns `PathedMaterial` values instead of raw bytes;
+  `PathedMaterial::raw` gives the bytes it returned before.
+
 ## [0.2.0] - 2026-10-26
 
 ### Added
