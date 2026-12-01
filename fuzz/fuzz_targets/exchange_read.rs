@@ -37,7 +37,10 @@ fuzz_target!(|data: &[u8]| {
     match exchange.embedded(pathed) {
         Ok(embedded) => {
             let block = exchange.embeds().map_or(0, |embeds| embeds.len());
-            assert!(embedded.len() <= block, "more embeds were returned than the block holds");
+            assert!(
+                embedded.len() <= block,
+                "more embeds were returned than the block holds"
+            );
             for embed in &embedded {
                 assert!(exchange.embeds().is_some_and(|embeds| embeds.contains(embed.label())));
                 assert!(embed.stream().starts_with(embed.raw()));
