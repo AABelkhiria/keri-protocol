@@ -304,7 +304,8 @@ impl ExchangeMessage {
         self.sad().get(MODIFIERS_LABEL).and_then(SadValue::as_map)
     }
 
-    /// Borrows the attributes: a block of fields, or the SAID of a payload carried elsewhere.
+    /// Borrows the attributes: usually a block of fields, or the SAID of a payload carried
+    /// elsewhere. Their shape is not checked.
     #[must_use]
     pub fn attributes(&self) -> Option<&SadValue> {
         self.sad().get(ANCHORS_LABEL)
@@ -1151,6 +1152,22 @@ mod tests {
         let said = reshaped(&built, |sad| with_field(sad, ANCHORS_LABEL, &SadValue::text(SENDER)))?;
         let read = ExchangeMessage::from_serialized(said)?;
         assert_eq!(read.attributes().and_then(SadValue::as_text), Some(SENDER));
+        Ok(())
+    }
+
+    #[test]
+    fn attributes_of_any_shape_are_read() -> Result<(), Box<dyn Error>> {
+        let built = builder()?.build()?;
+        for value in [
+            SadValue::Null,
+            SadValue::Bool(true),
+            SadValue::integer(7)?,
+            SadValue::Array(Vec::new()),
+        ] {
+            let changed = reshaped(&built, |sad| with_field(sad, ANCHORS_LABEL, &value))?;
+            let read = ExchangeMessage::from_serialized(changed)?;
+            assert_eq!(read.attributes(), Some(&value));
+        }
         Ok(())
     }
 
