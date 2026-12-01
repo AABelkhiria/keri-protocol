@@ -769,6 +769,11 @@ fn tail<'a>(text: &'a str, start: usize, context: &'static str) -> Result<&'a st
     })
 }
 
+/// Returns whether a byte belongs to the CESR text domain, the unpadded URL-safe Base64 alphabet.
+pub(crate) const fn is_cesr_text(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
+}
+
 const fn quadlets_to_chars(count: u32) -> usize {
     // A u32 count of quadlets fits a usize on every supported target.
     (count as usize) * QUADLET
@@ -912,14 +917,19 @@ impl<'a> Cursor<'a> {
         Ok(signatures)
     }
 
-    /// Takes `count` quadlets verbatim.
+    /// Takes `count` quadlets verbatim, refusing anything that is not CESR text.
     fn raw_quadlets(&mut self, count: u32, context: &'static str) -> Result<String, StreamError> {
         let length = quadlets_to_chars(count);
         let rest = tail(self.text, self.position, context)?;
-        let material = rest.get(..length).ok_or(StreamError::Truncated {
+        let material = rest.as_bytes().get(..length).ok_or(StreamError::Truncated {
             context,
             available: rest.len(),
         })?;
+        if let Some(offset) = material.iter().position(|byte| !is_cesr_text(*byte)) {
+            return Err(StreamError::InvalidGroupText { context, offset });
+        }
+        // Every byte is ASCII, so the cut falls on a character boundary.
+        let material = rest.get(..length).unwrap_or_default();
         self.advance(length);
         Ok(material.to_owned())
     }
@@ -963,6 +973,13 @@ pub enum StreamError {
         expected: &'static str,
         /// The count code found instead.
         found: &'static str,
+    },
+    /// A group kept verbatim holds a byte outside the CESR text domain.
+    InvalidGroupText {
+        /// What was being read.
+        context: &'static str,
+        /// Offset of the first offending byte within the group.
+        offset: usize,
     },
     /// A first-seen replay couple's datetime does not carry the datetime code.
     InvalidTimestampCode {
@@ -1100,6 +1117,12 @@ impl fmt::Display for StreamError {
             Self::UnsupportedGroup { code } => write!(formatter, "count code {code:?} is not supported"),
             Self::UnexpectedGroup { expected, found } => {
                 write!(formatter, "expected a {expected} group, found {found}")
+            }
+            Self::InvalidGroupText { context, offset } => {
+                write!(
+                    formatter,
+                    "{context} holds a byte outside the CESR text domain at offset {offset}"
+                )
             }
             Self::InvalidTimestampCode { code } => {
                 write!(formatter, "datetime carries code {code} instead of {DATETIME_CODE}")
@@ -1343,6 +1366,21 @@ mod tests {
         };
         assert!(material.split().is_err());
         Ok(())
+    }
+
+    #[test]
+    fn a_pathed_group_outside_the_text_domain_is_refused() {
+        // A root path, then a JSON body or a multi-byte character where attachments belong.
+        for body in ["6AABAAA-{}{}", "6AABAAA-\u{e9}ab"] {
+            let stream = format!("{EVENT}-LAD{body}");
+            assert!(matches!(
+                Message::from_bytes(stream.as_bytes()),
+                Err(StreamError::InvalidGroupText {
+                    context: "pathed material group",
+                    offset: 8,
+                })
+            ));
+        }
     }
 
     #[test]

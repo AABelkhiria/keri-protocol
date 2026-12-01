@@ -35,7 +35,7 @@ use crate::said::{DEFAULT_SAID_LABEL, Said, SaidVerification};
 use crate::serialization::{
     IDENTIFIER_LABEL, KIND_LABEL, Protocol, SAID_LABEL, Sad, SadValue, SerializedEvent, VERSION_LABEL,
 };
-use crate::stream::PathedMaterial;
+use crate::stream::{PathedMaterial, is_cesr_text};
 
 /// Field label naming the message's recipient.
 pub const RECIPIENT_LABEL: &str = "rp";
@@ -631,11 +631,6 @@ impl ExchangeBuilder {
     }
 }
 
-/// Returns whether a byte belongs to the CESR text domain, the unpadded URL-safe Base64 alphabet.
-const fn is_cesr_text(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
-}
-
 /// Transposes one embed's attachments: the pathed-material counter, the attachment path naming the
 /// embed's field, then the attachment itself.
 fn transpose(label: &str, attachment: &[u8]) -> Result<Vec<u8>, EventError> {
@@ -1198,6 +1193,36 @@ mod tests {
             .try_into()
             .map_err(|_| "one embed")?;
         assert_eq!(only.attachments(), [] as [u8; 0]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_message_smuggled_behind_an_embed_path_is_refused() -> Result<(), Box<dyn Error>> {
+        let smuggled = r#"{"t":"rot"}_"#;
+        let body = format!("{}{smuggled}", SadPath::from_components(["e", "vcp"])?.qb64()?);
+        let quadlets = u32::try_from(body.len() / 4)?;
+        let group = format!(
+            "{}{body}",
+            Counter::new(CounterCode::PATHED_MATERIAL_QUADLETS, quadlets)?.qb64()?
+        );
+        assert!(matches!(
+            crate::stream::Attachments::from_bytes(group.as_bytes()),
+            Err(crate::stream::StreamError::InvalidGroupText { .. })
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn attachments_read_for_an_embed_can_be_embedded_again() -> Result<(), Box<dyn Error>> {
+        let embed = ExchangeEmbed::new("vcp", &embedded()?)?;
+        let built = builder()?.embeds(vec![embed]).build()?;
+        let read = ExchangeMessage::from_serialized(built.serialized().clone())?;
+        let [only] = read
+            .embedded(&pathed(&group(&["e", "vcp"])?)?)?
+            .try_into()
+            .map_err(|_| "one embed")?;
+        assert_eq!(only.attachments(), b"-AAA");
+        ExchangeEmbed::new("vcp", &embedded()?)?.with_attachment(only.attachments())?;
         Ok(())
     }
 

@@ -12,6 +12,8 @@
   material carried, verified against keripy's `Exchanger` and `cloneMessage`.
 - `stream`: `PathedMaterial`, a pathed material group that splits into its path and material.
 - `EventError::UnknownEmbedLabel` and `EventError::NestedEmbedPath`.
+- `StreamError::InvalidGroupText`: a pathed material group holding a byte outside the CESR text
+  domain is refused when it is parsed.
 
 ### Changed
 
