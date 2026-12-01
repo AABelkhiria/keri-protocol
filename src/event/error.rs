@@ -154,6 +154,16 @@ pub enum EventError {
         /// Quadlets the pathed group would need.
         quadlets: usize,
     },
+    /// Pathed material names an embed the exchange message does not carry.
+    UnknownEmbedLabel {
+        /// Bounded copy of the label the path names.
+        label: String,
+    },
+    /// Pathed material addresses a field inside an embedded message rather than the embed itself.
+    NestedEmbedPath {
+        /// Bounded copy of the path text.
+        path: String,
+    },
     /// A length, count, or threshold exceeded the range the protocol can encode.
     ValueOutOfRange {
         /// Stable name of the quantity that overflowed.
@@ -386,9 +396,7 @@ impl fmt::Display for EventError {
                 formatter,
                 "an exchange payload may not carry the {label:?} field, which names the recipient"
             ),
-            Self::DuplicateEmbedLabel { label } => {
-                write!(formatter, "embed label {label:?} appears more than once")
-            }
+            Self::DuplicateEmbedLabel { label } => write!(formatter, "embed label {label:?} appears more than once"),
             Self::ReservedEmbedLabel { label } => write!(
                 formatter,
                 "embed label {label:?} is reserved by the embeds block itself"
@@ -415,7 +423,9 @@ impl fmt::Display for EventError {
                 "attachment for embed {label:?} needs {quadlets} quadlets, more than its counter can express"
             ),
             Self::ValueOutOfRange { context } => write!(formatter, "{context} exceeds its encodable range"),
-            Self::UnexpectedKind { .. }
+            Self::UnknownEmbedLabel { .. }
+            | Self::NestedEmbedPath { .. }
+            | Self::UnexpectedKind { .. }
             | Self::UnexpectedFieldLayout { .. }
             | Self::UnexpectedFieldShape { .. }
             | Self::MissingQueryKey { .. }
@@ -447,6 +457,12 @@ impl EventError {
     /// replies, kept apart from the construction failures to bound the length of `fmt`.
     fn fmt_inbound_failure(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::UnknownEmbedLabel { label } => {
+                write!(formatter, "pathed material names unknown embed {label:?}")
+            }
+            Self::NestedEmbedPath { path } => {
+                write!(formatter, "pathed material path {path:?} reaches inside an embed")
+            }
             Self::UnexpectedKind { expected, found } => {
                 write!(formatter, "message kind {found:?} is not {:?}", expected.as_str())
             }

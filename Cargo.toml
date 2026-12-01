@@ -1,6 +1,6 @@
 [package]
 name = "keri-protocol"
-version = "0.2.0"
+version = "0.2.1"
 description = "KERI protocol messages: events, SAIDs, prefixes, thresholds and CESR attachments"
 edition = "2024"
 rust-version = "1.97"
@@ -23,6 +23,10 @@ serde = { version = "1.0.228", features = ["derive"] }
 
 [[bench]]
 name = "stream"
+harness = false
+
+[[bench]]
+name = "exchange"
 harness = false
 
 [[bench]]

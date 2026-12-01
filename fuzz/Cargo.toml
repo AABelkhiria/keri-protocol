@@ -41,6 +41,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "exchange_read"
+path = "fuzz_targets/exchange_read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "key_state"
 path = "fuzz_targets/key_state.rs"
 test = false

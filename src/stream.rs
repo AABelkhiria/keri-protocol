@@ -25,14 +25,15 @@
 //! | `-G` | seal source couples | sequence number, SAID |
 //! | `-H` | transferable last-establishment signature groups | prefix, then a `-A` group |
 //! | `-I` | seal source triples | prefix, sequence number, SAID |
-//! | `-L` | pathed material | kept as raw bytes, sized in quadlets |
+//! | `-L` | pathed material | an attachment path and the material it addresses, sized in quadlets |
 //! | `-V` | attachment group | frames every group above, sized in quadlets |
 //!
 //! Groups a key event log never carries, SAD path signature groups (`-J`, `-K`) and ESSR payloads
 //! (`-Z`), are refused with [`StreamError::UnsupportedGroup`] rather than skipped: dropping a
-//! signature group silently would turn a signed message into an unsigned one. Pathed material
-//! (`-L`) belongs to exchange messages, whose embedded payloads are parsed by their own consumer,
-//! and keripy keeps it opaque at this layer too.
+//! signature group silently would turn a signed message into an unsigned one. keripy's parser
+//! refuses `-K` and the `-J` its own writer produces, and drops the one `-J` layout it reads. Pathed material
+//! (`-L`) belongs to exchange messages. keripy keeps it opaque at this layer, so a group is kept
+//! whole as a [`PathedMaterial`] and split only when its consumer asks.
 //!
 //! # Strictness
 //!
@@ -55,6 +56,7 @@ use keri_cesr::crypto::CryptoError;
 use keri_cesr::crypto::signature::{IndexedSignature, UnindexedSignature};
 use keri_cesr::crypto::verifier::VerificationKey;
 use keri_cesr::matter::QualifiedMaterial;
+use keri_cesr::path::SadPath;
 use keri_cesr::sequence::SequenceNumber;
 
 use crate::attachment::{AttachmentError, AttachmentFraming, ReceiptCouple, SealSourceCouple, SealSourceTriple};
@@ -222,6 +224,40 @@ impl LastEstablishmentSignatureGroup {
     }
 }
 
+/// One pathed material group (`-L`): attachments addressed to a field of the message they follow.
+///
+/// An exchange message uses these to carry the attachments of each message it embeds.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PathedMaterial {
+    raw: String,
+}
+
+impl PathedMaterial {
+    /// Returns the text that followed the group's counter: the path, then the material.
+    #[must_use]
+    pub fn raw(&self) -> &[u8] {
+        self.raw.as_bytes()
+    }
+
+    /// Splits the group into its attachment path and the material addressed to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StreamError::Truncated`] when the group ends inside its path and
+    /// [`StreamError::Cesr`] when it does not open with a path.
+    pub fn split(&self) -> Result<(SadPath, &[u8]), StreamError> {
+        self.split_path()
+            .map_err(|error| StreamError::from_cesr(error, "attachment path", self.raw.len()))
+    }
+
+    pub(crate) fn split_path(&self) -> Result<(SadPath, &[u8]), CesrError> {
+        let (path, consumed) = SadPath::parse_qb64(&self.raw)?.into_parts();
+        // The path parser only ever consumes whole characters of the text it was given.
+        let material = self.raw.as_bytes().get(consumed..).unwrap_or_default();
+        Ok((path, material))
+    }
+}
+
 /// Every attachment group behind one message, typed, in the order the stream carried them within
 /// each kind.
 ///
@@ -240,7 +276,7 @@ pub struct Attachments {
     last_establishment_signature_groups: Vec<LastEstablishmentSignatureGroup>,
     seal_source_couples: Vec<SealSourceCouple>,
     seal_source_triples: Vec<SealSourceTriple>,
-    pathed_material: Vec<Vec<u8>>,
+    pathed_material: Vec<PathedMaterial>,
 }
 
 impl Attachments {
@@ -403,8 +439,9 @@ impl Attachments {
                 }
             }
             PATHED_MATERIAL => {
-                self.pathed_material
-                    .push(cursor.raw_quadlets(count, "pathed material group")?);
+                self.pathed_material.push(PathedMaterial {
+                    raw: cursor.raw_quadlets(count, "pathed material group")?,
+                });
             }
             code => {
                 return Err(StreamError::UnsupportedGroup {
@@ -487,9 +524,12 @@ impl Attachments {
         &self.seal_source_triples
     }
 
-    /// Returns each pathed material group (`-L`) as the raw text that followed its counter.
+    /// Returns the pathed material groups (`-L`), in stream order.
+    ///
+    /// Changed incompatibly in 0.2.1: it returned each group's raw bytes as `&[Vec<u8>]` before.
+    /// [`PathedMaterial::raw`] gives those bytes.
     #[must_use]
-    pub fn pathed_material(&self) -> &[Vec<u8>] {
+    pub fn pathed_material(&self) -> &[PathedMaterial] {
         &self.pathed_material
     }
 }
@@ -729,6 +769,11 @@ fn tail<'a>(text: &'a str, start: usize, context: &'static str) -> Result<&'a st
     })
 }
 
+/// Returns whether a byte belongs to the CESR text domain, the unpadded URL-safe Base64 alphabet.
+pub(crate) const fn is_cesr_text(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
+}
+
 const fn quadlets_to_chars(count: u32) -> usize {
     // A u32 count of quadlets fits a usize on every supported target.
     (count as usize) * QUADLET
@@ -872,16 +917,21 @@ impl<'a> Cursor<'a> {
         Ok(signatures)
     }
 
-    /// Takes `count` quadlets verbatim.
-    fn raw_quadlets(&mut self, count: u32, context: &'static str) -> Result<Vec<u8>, StreamError> {
+    /// Takes `count` quadlets verbatim, refusing anything that is not CESR text.
+    fn raw_quadlets(&mut self, count: u32, context: &'static str) -> Result<String, StreamError> {
         let length = quadlets_to_chars(count);
         let rest = tail(self.text, self.position, context)?;
-        let material = rest.get(..length).ok_or(StreamError::Truncated {
+        let material = rest.as_bytes().get(..length).ok_or(StreamError::Truncated {
             context,
             available: rest.len(),
         })?;
+        if let Some(offset) = material.iter().position(|byte| !is_cesr_text(*byte)) {
+            return Err(StreamError::InvalidGroupText { context, offset });
+        }
+        // Every byte is ASCII, so the cut falls on a character boundary.
+        let material = rest.get(..length).unwrap_or_default();
         self.advance(length);
-        Ok(material.as_bytes().to_vec())
+        Ok(material.to_owned())
     }
 }
 
@@ -923,6 +973,13 @@ pub enum StreamError {
         expected: &'static str,
         /// The count code found instead.
         found: &'static str,
+    },
+    /// A group kept verbatim holds a byte outside the CESR text domain.
+    InvalidGroupText {
+        /// What was being read.
+        context: &'static str,
+        /// Offset of the first offending byte within the group.
+        offset: usize,
     },
     /// A first-seen replay couple's datetime does not carry the datetime code.
     InvalidTimestampCode {
@@ -1061,6 +1118,12 @@ impl fmt::Display for StreamError {
             Self::UnexpectedGroup { expected, found } => {
                 write!(formatter, "expected a {expected} group, found {found}")
             }
+            Self::InvalidGroupText { context, offset } => {
+                write!(
+                    formatter,
+                    "{context} holds a byte outside the CESR text domain at offset {offset}"
+                )
+            }
             Self::InvalidTimestampCode { code } => {
                 write!(formatter, "datetime carries code {code} instead of {DATETIME_CODE}")
             }
@@ -1167,7 +1230,7 @@ mod tests {
             );
             assert_eq!(attachments.receipt_couples(), &[receipt_couple()?]);
             assert_eq!(attachments.receipt_quadruples(), []);
-            assert_eq!(attachments.pathed_material(), [] as [Vec<u8>; 0]);
+            assert_eq!(attachments.pathed_material(), []);
         }
         Ok(())
     }
@@ -1257,7 +1320,7 @@ mod tests {
     }
 
     #[test]
-    fn pathed_material_is_kept_opaque() -> Result<(), Box<dyn Error>> {
+    fn pathed_material_is_kept_whole_until_it_is_split() -> Result<(), Box<dyn Error>> {
         let mut stream = EVENT.as_bytes().to_vec();
         stream.extend_from_slice(b"-AAB");
         stream.extend_from_slice(SIGNATURE.as_bytes());
@@ -1270,9 +1333,54 @@ mod tests {
         );
         stream.extend_from_slice(pathed.as_bytes());
         let message = Message::from_bytes(&stream)?;
-        assert_eq!(message.attachments().pathed_material(), &[pathed.into_bytes()]);
+        let [material] = message.attachments().pathed_material() else {
+            return Err("expected one pathed material group".into());
+        };
+        assert_eq!(material.raw(), pathed.as_bytes());
+        let (path, addressed) = material.split()?;
+        assert!(path.is_root());
+        assert_eq!(addressed, format!("-AAB{SIGNATURE}").as_bytes());
         assert_eq!(message.attachments().controller_signatures().len(), 1);
         Ok(())
+    }
+
+    #[test]
+    fn a_pathed_group_cut_short_or_without_a_path_is_refused() -> Result<(), Box<dyn Error>> {
+        // The counter promises two quadlets and the stream holds one.
+        let mut short = EVENT.as_bytes().to_vec();
+        short.extend_from_slice(b"-LAC6AAB");
+        assert!(matches!(
+            Message::from_bytes(&short),
+            Err(StreamError::Truncated {
+                context: "pathed material group",
+                ..
+            })
+        ));
+
+        // A whole group is kept, and only splitting it finds that it opens with no path.
+        let mut pathless = EVENT.as_bytes().to_vec();
+        pathless.extend_from_slice(b"-LAB-AAA");
+        let message = Message::from_bytes(&pathless)?;
+        let [material] = message.attachments().pathed_material() else {
+            return Err("expected one pathed material group".into());
+        };
+        assert!(material.split().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_pathed_group_outside_the_text_domain_is_refused() {
+        // A root path, then a JSON body or a multi-byte character where attachments belong.
+        for body in ["6AABAAA-{}{}", "6AABAAA-\u{e9}ab"] {
+            let stream = format!("{EVENT}-LAD{body}");
+            assert!(matches!(
+                Message::from_bytes(stream.as_bytes()),
+                Err(StreamError::InvalidGroupText {
+                    context: "pathed material group",
+                    offset: 8,
+                })
+            ));
+        }
     }
 
     #[test]

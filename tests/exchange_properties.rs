@@ -8,6 +8,7 @@ use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::prefix::IdentifierPrefix;
 use keri_protocol::said::{DEFAULT_SAID_LABEL, Said, SaidVerification};
 use keri_protocol::serialization::{Sad, SadValue, SerializedEvent};
+use keri_protocol::stream::Message;
 use proptest::{prelude::*, test_runner::TestCaseError};
 
 const SENDER: &str = "EIflL4H4134zYoRM6ls6Q086RLC_BhfNFh5uk-WxvhsL";
@@ -115,6 +116,74 @@ fn check_self_consistent(message: &ExchangeMessage) -> Result<(), TestCaseError>
     // Every transposed stream is a whole number of quadlets, which is what lets a parser skip it.
     prop_assert!(message.attachments().len().is_multiple_of(4));
     Ok(())
+}
+
+proptest! {
+    /// What the builder writes, the reader hands back: the fields, and each embed with its attachments.
+    #[test]
+    fn every_built_message_reads_back(
+        route in route_strategy(),
+        payload in payload_strategy(),
+        modifiers in payload_strategy(),
+        labels in proptest::collection::btree_set(label_strategy(), 0..4),
+        attachments in proptest::collection::vec(attachment_strategy(), 4),
+    ) {
+        let event = embedded()?;
+        let mut embeds = Vec::new();
+        for (label, attachment) in labels.iter().zip(&attachments) {
+            let Ok(embed) = ExchangeEmbed::new(label.clone(), &event) else { continue };
+            embeds.push(if attachment.is_empty() {
+                embed
+            } else {
+                fail(embed.with_attachment(attachment.clone().into_bytes()))?
+            });
+        }
+        let built = fail(
+            ExchangeBuilder::new(route, sender()?, recipient()?, stamp()?)
+                .payload(build_map(&payload))
+                .modifiers(build_map(&modifiers))
+                .embeds(embeds.clone())
+                .build(),
+        )?;
+
+        let stream = [built.raw(), built.attachments()].concat();
+        let message = fail(Message::from_bytes(&stream))?;
+        let read = fail(ExchangeMessage::from_serialized(message.event().clone()))?;
+        prop_assert_eq!(read.raw(), built.raw());
+        prop_assert_eq!(read.said(), built.said());
+        prop_assert_eq!(read.route(), built.route());
+        prop_assert_eq!(read.modifiers(), Some(&build_map(&modifiers)));
+
+        let embedded = fail(read.embedded(message.attachments().pathed_material()))?;
+        prop_assert_eq!(embedded.len(), embeds.len());
+        for (read, written) in embedded.iter().zip(&embeds) {
+            prop_assert_eq!(read.label(), written.label());
+            prop_assert_eq!(read.sad(), written.sad());
+            prop_assert_eq!(read.attachments(), written.attachment().unwrap_or_default());
+        }
+    }
+
+    /// Changing any one byte of a message leaves nothing the reader accepts as the same message.
+    #[test]
+    fn a_changed_byte_never_reads_as_the_same_message(
+        payload in payload_strategy(),
+        position in any::<proptest::sample::Index>(),
+        replacement in any::<u8>(),
+    ) {
+        let built = fail(
+            ExchangeBuilder::new("/ipex/apply", sender()?, recipient()?, stamp()?)
+                .payload(build_map(&payload))
+                .build(),
+        )?;
+        let mut raw = built.raw().to_vec();
+        let index = position.index(raw.len());
+        let Some(byte) = raw.get_mut(index) else { return Ok(()) };
+        prop_assume!(*byte != replacement);
+        *byte = replacement;
+
+        let Ok(serialized) = SerializedEvent::parse(&raw) else { return Ok(()) };
+        prop_assert!(ExchangeMessage::from_serialized(serialized).is_err());
+    }
 }
 
 proptest! {
