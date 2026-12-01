@@ -316,28 +316,23 @@ impl ExchangeMessage {
         self.sad().get(EMBEDS_LABEL).and_then(SadValue::as_map)
     }
 
-    /// Pairs each embedded message with the attachments `pathed` carries for it, in embed order.
+    /// Returns each embedded message with the attachments `pathed` addresses to it, in embed order.
     ///
-    /// A group whose path lies outside the embeds block, or names the block itself, is ignored, and
-    /// when two groups address one embed the later replaces the earlier, both as keripy's
-    /// `cloneMessage` reads them.
+    /// Entries that are not messages are skipped, as are groups addressed outside the embeds.
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::Cesr`] for a group that does not open with an attachment path,
-    /// [`EventError::UnknownEmbedLabel`] for a path naming an embed the message does not carry,
-    /// [`EventError::NestedEmbedPath`] for a path below an embed,
-    /// [`EventError::UnexpectedFieldShape`] when an embed is not a block of fields, and a layered
-    /// [`EventError::Sad`] when one cannot be serialized.
+    /// Returns an error when a group has no valid path, or its path does not name an embedded
+    /// message.
     pub fn embedded(&self, pathed: &[PathedMaterial]) -> Result<Vec<EmbeddedMessage>, EventError> {
         let mut embedded = Vec::new();
         for (label, value) in self.embeds().into_iter().flat_map(Sad::entries) {
             if label == DEFAULT_SAID_LABEL {
                 continue;
             }
-            let sad = value
-                .as_map()
-                .ok_or(EventError::UnexpectedFieldShape { label: EMBEDS_LABEL })?;
+            let Some(sad) = value.as_map() else {
+                continue;
+            };
             embedded.push(EmbeddedMessage {
                 label: label.to_owned(),
                 raw: sad.to_json_bytes().map_err(EventError::sad)?,
@@ -1227,15 +1222,35 @@ mod tests {
     }
 
     #[test]
-    fn an_embed_that_is_not_a_block_is_refused() -> Result<(), Box<dyn Error>> {
-        let built = builder()?.build()?;
+    fn an_entry_that_is_not_a_block_is_passed_over() -> Result<(), Box<dyn Error>> {
+        let embed = ExchangeEmbed::new("vcp", &embedded()?)?;
+        let built = builder()?.embeds(vec![embed]).build()?;
         let mut block = Sad::new();
-        block.insert("vcp", SadValue::text("not a message"))?;
+        for (label, value) in built
+            .sad()
+            .get(EMBEDS_LABEL)
+            .and_then(SadValue::as_map)
+            .into_iter()
+            .flat_map(Sad::entries)
+        {
+            if label == DEFAULT_SAID_LABEL {
+                block.insert("note", SadValue::text("not a message"))?;
+            }
+            block.insert(label, value.clone())?;
+        }
         let changed = reshaped(&built, |sad| with_field(sad, EMBEDS_LABEL, &SadValue::Map(block)))?;
         let read = ExchangeMessage::from_serialized(changed)?;
+
+        let [only] = read
+            .embedded(&pathed(&group(&["e", "vcp"])?)?)?
+            .try_into()
+            .map_err(|_| "one embed")?;
+        assert_eq!(only.label(), "vcp");
+        assert_eq!(only.attachments(), b"-AAA");
+        // Material addressed to the entry has no message to go to.
         assert!(matches!(
-            read.embedded(&[]),
-            Err(EventError::UnexpectedFieldShape { label: EMBEDS_LABEL })
+            read.embedded(&pathed(&group(&["e", "note"])?)?),
+            Err(EventError::UnknownEmbedLabel { label }) if label == "note"
         ));
         Ok(())
     }
