@@ -342,13 +342,19 @@ impl ExchangeMessage {
         }
         for material in pathed {
             let (path, attachments) = material.split_path().map_err(EventError::cesr)?;
-            let [block, rest @ ..] = path.components() else {
+            // An empty component is no step.
+            let steps: Vec<&PathComponent> = path
+                .components()
+                .iter()
+                .filter(|component| !component.is_current())
+                .collect();
+            let [block, rest @ ..] = steps.as_slice() else {
                 continue;
             };
             if block.as_str() != EMBEDS_LABEL {
                 continue;
             }
-            match rest {
+            match *rest {
                 [] => {}
                 [label] => {
                     let embed = embedded
@@ -1046,6 +1052,16 @@ mod tests {
         ))
     }
 
+    /// As [`group`], from path text, which may hold empty components.
+    fn group_at(path: &str) -> Result<String, Box<dyn Error>> {
+        let body = format!("{}-AAA", SadPath::from_text(path)?.qb64()?);
+        let quadlets = u32::try_from(body.len() / 4)?;
+        Ok(format!(
+            "{}{body}",
+            Counter::new(CounterCode::PATHED_MATERIAL_QUADLETS, quadlets)?.qb64()?
+        ))
+    }
+
     fn pathed(groups: &str) -> Result<Vec<PathedMaterial>, Box<dyn Error>> {
         Ok(crate::stream::Attachments::from_bytes(groups.as_bytes())?
             .pathed_material()
@@ -1218,6 +1234,34 @@ mod tests {
             .map_err(|_| "one embed")?;
         assert_eq!(only.attachments(), b"-AAA");
         ExchangeEmbed::new("vcp", &embedded()?)?.with_attachment(only.attachments())?;
+        Ok(())
+    }
+
+    #[test]
+    fn empty_path_components_are_not_steps() -> Result<(), Box<dyn Error>> {
+        let embed = ExchangeEmbed::new("vcp", &embedded()?)?;
+        let built = builder()?.embeds(vec![embed]).build()?;
+        let read = ExchangeMessage::from_serialized(built.serialized().clone())?;
+
+        for path in ["-e-vcp-", "-e--vcp", "-e--vcp--"] {
+            let [only] = read
+                .embedded(&pathed(&group_at(path)?)?)?
+                .try_into()
+                .map_err(|_| "one embed")?;
+            assert_eq!(only.attachments(), b"-AAA", "{path}");
+        }
+        // The embeds block itself.
+        for path in ["-e-", "-e--"] {
+            let [only] = read
+                .embedded(&pathed(&group_at(path)?)?)?
+                .try_into()
+                .map_err(|_| "one embed")?;
+            assert_eq!(only.attachments(), b"", "{path}");
+        }
+        assert!(matches!(
+            read.embedded(&pathed(&group_at("-e-vcp--s")?)?),
+            Err(EventError::NestedEmbedPath { .. })
+        ));
         Ok(())
     }
 
