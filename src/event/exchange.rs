@@ -181,15 +181,22 @@ impl ExchangeMessage {
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::UnexpectedKind`] for another message kind or protocol,
+    /// Returns [`EventError::UnexpectedProtocol`] for a message of another protocol,
+    /// [`EventError::UnexpectedKind`] for another message kind,
     /// [`EventError::UnexpectedFieldLayout`] when the fields are not exactly
     /// `v, t, d, i, rp, p, dt, r, q, a, e` in that order, [`EventError::UnexpectedFieldShape`] when
     /// a field has the wrong shape, [`EventError::RouteTooLong`] for an overlong route, and layered
     /// [`EventError::Said`] failures when `d` is malformed or does not match the message.
     pub fn from_serialized(serialized: SerializedEvent) -> Result<Self, EventError> {
         let fields = serialized.sad();
+        if serialized.protocol() != Protocol::Keri {
+            return Err(EventError::UnexpectedProtocol {
+                expected: Protocol::Keri,
+                found: serialized.protocol(),
+            });
+        }
         let kind = fields.get_text(KIND_LABEL).unwrap_or_default();
-        if kind != EventKind::Exchange.as_str() || serialized.protocol() != Protocol::Keri {
+        if kind != EventKind::Exchange.as_str() {
             return Err(EventError::UnexpectedKind {
                 expected: EventKind::Exchange,
                 found: bounded_label(kind),
@@ -1107,14 +1114,17 @@ mod tests {
         let reply = reshaped(&built, |sad| with_field(sad, KIND_LABEL, &SadValue::text("rpy")))?;
         assert!(matches!(
             ExchangeMessage::from_serialized(reply),
-            Err(EventError::UnexpectedKind { .. })
+            Err(EventError::UnexpectedKind { found, .. }) if found == "rpy"
         ));
         let credential = reshaped(&built, |sad| {
             with_field(sad, VERSION_LABEL, &SadValue::text("ACDC10JSON000000_"))
         })?;
         assert!(matches!(
             ExchangeMessage::from_serialized(credential),
-            Err(EventError::UnexpectedKind { .. })
+            Err(EventError::UnexpectedProtocol {
+                expected: Protocol::Keri,
+                found: Protocol::Acdc,
+            })
         ));
         Ok(())
     }
