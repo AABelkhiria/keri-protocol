@@ -3,6 +3,19 @@
 > Following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 > and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-03
+
+### Added
+
+- `PathedMaterial::from_raw` rebuilds a pathed material group from the text `PathedMaterial::raw`
+  returns, so a stored group can be read back.
+- `EventError::UnexpectedProtocol`.
+
+### Changed
+
+- `ExchangeMessage::from_serialized` answers `EventError::UnexpectedProtocol`, not
+  `EventError::UnexpectedKind`, for a message of another protocol.
+
 ## [0.2.1] - 2026-12-01
 
 ### Added
