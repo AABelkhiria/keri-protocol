@@ -10,7 +10,7 @@ use crate::event::kind::EventKind;
 use crate::event::timestamp::TimestampError;
 use crate::prefix::PrefixError;
 use crate::said::SaidError;
-use crate::serialization::{SadError, SerializationError};
+use crate::serialization::{Protocol, SadError, SerializationError};
 use crate::threshold::ThresholdError;
 
 /// Stable failures of the KERI message builders, readers, key-state comparison and reply
@@ -175,6 +175,13 @@ pub enum EventError {
         expected: EventKind,
         /// Bounded copy of the kind found in the `t` field.
         found: String,
+    },
+    /// A message read from a stream belongs to another protocol than the reader's.
+    UnexpectedProtocol {
+        /// The protocol the reader expected.
+        expected: Protocol,
+        /// The protocol the message's version string names.
+        found: Protocol,
     },
     /// A message read from a stream does not carry exactly the fields its kind defines.
     ///
@@ -426,6 +433,7 @@ impl fmt::Display for EventError {
             Self::UnknownEmbedLabel { .. }
             | Self::NestedEmbedPath { .. }
             | Self::UnexpectedKind { .. }
+            | Self::UnexpectedProtocol { .. }
             | Self::UnexpectedFieldLayout { .. }
             | Self::UnexpectedFieldShape { .. }
             | Self::MissingQueryKey { .. }
@@ -465,6 +473,14 @@ impl EventError {
             }
             Self::UnexpectedKind { expected, found } => {
                 write!(formatter, "message kind {found:?} is not {:?}", expected.as_str())
+            }
+            Self::UnexpectedProtocol { expected, found } => {
+                write!(
+                    formatter,
+                    "message protocol {:?} is not {:?}",
+                    found.as_str(),
+                    expected.as_str()
+                )
             }
             Self::UnexpectedFieldLayout { expected, found } => {
                 write!(formatter, "message fields {found:?} are not the layout {expected:?}")
