@@ -197,6 +197,37 @@ proptest! {
         }
     }
 
+    /// A stream cut anywhere is refused or is a shorter valid stream: the messages before the cut,
+    /// the last one possibly missing its trailing groups. Parsing never proves completeness.
+    #[test]
+    fn a_truncated_stream_is_refused_or_a_prefix_of_its_messages(
+        shapes in prop::collection::vec(shape_strategy(), 1..=4),
+        cut in 0_usize..=1600,
+    ) {
+        let mut stream = Vec::new();
+        for shape in &shapes {
+            stream.extend_from_slice(&compose(shape)?);
+        }
+        let whole = fail(parse_stream(&stream))?;
+        let cut = cut.min(stream.len());
+        let prefix = stream.get(..cut).unwrap_or_default();
+        match parse_stream(prefix) {
+            Ok(parsed) => {
+                prop_assert!(parsed.len() <= whole.len());
+                let mut reassembled = Vec::new();
+                for (message, original) in parsed.iter().zip(&whole) {
+                    prop_assert_eq!(message.event().raw(), original.event().raw());
+                    prop_assert!(original.attachments().raw().starts_with(message.attachments().raw()));
+                    reassembled.extend_from_slice(message.event().raw());
+                    reassembled.extend_from_slice(message.attachments().raw());
+                }
+                prop_assert_eq!(reassembled.as_slice(), prefix, "a successful parse consumes the whole prefix");
+            }
+            Err(StreamError::Truncated { .. } | StreamError::EmptyInput) => {}
+            Err(error) => return Err(TestCaseError::fail(format!("unexpected error {error}"))),
+        }
+    }
+
     /// Arbitrary bytes never panic the parser.
     #[test]
     fn arbitrary_bytes_never_panic(bytes in prop::collection::vec(any::<u8>(), 0..=256)) {

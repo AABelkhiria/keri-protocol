@@ -30,6 +30,20 @@ fn benchmark_serder(criterion: &mut Criterion) {
         bencher.iter(|| Sad::from_json_bytes(black_box(INCEPTION.as_bytes())));
     });
 
+    // One long string, and many short ones: the cost per byte should not grow with the size.
+    for kib in [64_usize, 1024] {
+        let long = format!(r#"{{"a":"{}"}}"#, "x".repeat(kib * 1024));
+        criterion.bench_function(&format!("sad_parse_one_string_{kib}_kib"), |bencher| {
+            bencher.iter(|| Sad::from_json_bytes(black_box(long.as_bytes())));
+        });
+        let item = r#""EDMbT6cc2P4aPozDJhat1T_S-G98Gc7Jj8K0qxAL7EuC","#;
+        let mut many = format!(r#"{{"a":[{}"#, item.repeat(kib * 1024 / item.len()));
+        many.push_str(r#""z"]}"#);
+        criterion.bench_function(&format!("sad_parse_many_strings_{kib}_kib"), |bencher| {
+            bencher.iter(|| Sad::from_json_bytes(black_box(many.as_bytes())));
+        });
+    }
+
     if let Ok(sad) = Sad::from_json_bytes(INCEPTION.as_bytes()) {
         criterion.bench_function("sad_encode_inception_211_bytes", |bencher| {
             bencher.iter(|| black_box(&sad).to_json_bytes());
