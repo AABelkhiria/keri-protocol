@@ -14,7 +14,7 @@ use keri_protocol::event::timestamp::Timestamp;
 use keri_protocol::prefix::IdentifierPrefix;
 use keri_protocol::said::Said;
 use keri_protocol::serialization::{Sad, SadValue, SerializedEvent};
-use keri_protocol::stream::{Attachments, Message};
+use keri_protocol::stream::{Attachments, Message, PathedMaterial};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -300,6 +300,35 @@ fn every_embedded_message_comes_back_with_its_own_attachments() -> Result<(), Bo
         }
     }
     assert_eq!(with_attachments, 5);
+    Ok(())
+}
+
+#[test]
+fn the_paths_keripy_stored_rebuild_the_same_split() -> Result<(), Box<dyn Error>> {
+    let fixture = fixture()?;
+    for case in &fixture.cases {
+        let name = &case.name;
+        let Read { exchange, embedded, .. } = read(&case.stream)?;
+        let stored = case
+            .stored_paths
+            .iter()
+            .map(|path| PathedMaterial::from_raw(path.as_bytes()))
+            .collect::<Result<Vec<_>, _>>()?;
+        assert_eq!(exchange.embedded(&stored)?, embedded?, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_benchmarked_case_is_recorded() -> Result<(), Box<dyn Error>> {
+    // `benches/exchange.rs` measures this case and skips its measurements without it.
+    let fixture = fixture()?;
+    let case = fixture
+        .cases
+        .iter()
+        .find(|case| case.name == "grant_with_three_embeds")
+        .ok_or("the benchmarked case is missing")?;
+    assert_eq!(read(&case.stream)?.embedded?.len(), 3);
     Ok(())
 }
 

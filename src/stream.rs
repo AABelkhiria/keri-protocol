@@ -233,6 +233,33 @@ pub struct PathedMaterial {
 }
 
 impl PathedMaterial {
+    /// Builds a group from the text that follows its counter, as [`Self::raw`] returns it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StreamError::Truncated`] unless the text is a whole number of quadlets and
+    /// [`StreamError::InvalidGroupText`] for a byte outside the CESR text domain.
+    pub fn from_raw(raw: &[u8]) -> Result<Self, StreamError> {
+        const CONTEXT: &str = "pathed material group";
+        if let Some(offset) = raw.iter().position(|byte| !is_cesr_text(*byte)) {
+            return Err(StreamError::InvalidGroupText {
+                context: CONTEXT,
+                offset,
+            });
+        }
+        let partial = raw.len() % QUADLET;
+        if partial != 0 {
+            return Err(StreamError::Truncated {
+                context: CONTEXT,
+                available: partial,
+            });
+        }
+        // Every byte is ASCII.
+        Ok(Self {
+            raw: String::from_utf8_lossy(raw).into_owned(),
+        })
+    }
+
     /// Returns the text that followed the group's counter: the path, then the material.
     #[must_use]
     pub fn raw(&self) -> &[u8] {
@@ -1365,6 +1392,27 @@ mod tests {
             return Err("expected one pathed material group".into());
         };
         assert!(material.split().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_pathed_group_is_rebuilt_from_its_raw_text() -> Result<(), Box<dyn Error>> {
+        let raw = format!("6AABAAA--AAB{SIGNATURE}");
+        let stream = format!(
+            "{}{raw}",
+            Counter::new(CounterCode::PATHED_MATERIAL_QUADLETS, u32::try_from(raw.len() / 4)?)?.qb64()?
+        );
+        let parsed = Attachments::from_bytes(stream.as_bytes())?;
+        assert_eq!(parsed.pathed_material(), [PathedMaterial::from_raw(raw.as_bytes())?]);
+
+        assert!(matches!(
+            PathedMaterial::from_raw(b"6AABAAA-{}{}"),
+            Err(StreamError::InvalidGroupText { offset: 8, .. })
+        ));
+        assert!(matches!(
+            PathedMaterial::from_raw(b"6AABAAA-AA"),
+            Err(StreamError::Truncated { available: 2, .. })
+        ));
         Ok(())
     }
 
