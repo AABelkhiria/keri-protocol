@@ -3,6 +3,14 @@
 > Following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 > and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-04
+
+### Fixed
+
+- Parsing a JSON string took time proportional to the size of the whole document for every
+  character, so a large message could take minutes to refuse or accept. It is now linear.
+- `SadError::InvalidUtf8` names the offset of the invalid byte, not the start of its string.
+
 ## [0.2.2] - 2026-12-03
 
 ### Added
