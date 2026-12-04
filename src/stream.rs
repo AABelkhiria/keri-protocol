@@ -599,6 +599,8 @@ impl Message {
     /// Parses the message at the front of `input`: the event its version string sizes, then every
     /// attachment group up to the end of the input or the next message.
     ///
+    /// An input cut between two attachment groups parses as a message with fewer groups.
+    ///
     /// # Errors
     ///
     /// Returns [`StreamError::EmptyInput`] for no input, [`StreamError::UnexpectedStreamStart`]
@@ -695,6 +697,9 @@ impl ParsedMessage {
 }
 
 /// Parses every message in `input`, in order.
+///
+/// A stream cut between two messages, or between two attachment groups, is a valid shorter
+/// stream: a successful parse does not prove the sender's stream was complete.
 ///
 /// # Errors
 ///

@@ -553,17 +553,25 @@ impl Parser<'_> {
                     return Err(SadError::UnescapedControl { offset });
                 }
                 _ => {
-                    // Re-read the character from the source so multi-byte UTF-8 stays intact.
-                    let rest = self.input.get(offset..).ok_or(SadError::UnexpectedEnd)?;
-                    let decoded = core::str::from_utf8(rest)
-                        .ok()
-                        .and_then(|text| text.chars().next())
-                        .ok_or(SadError::InvalidUtf8 { offset })?;
+                    let decoded = self.character_at(offset).ok_or(SadError::InvalidUtf8 { offset })?;
                     self.position = offset.saturating_add(decoded.len_utf8());
                     text.push(decoded);
                 }
             }
         }
+    }
+
+    /// Decodes the UTF-8 character starting at `offset`, reading only its own bytes.
+    fn character_at(&self, offset: usize) -> Option<char> {
+        let length = match *self.input.get(offset)? {
+            0x00..=0x7f => 1,
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => return None,
+        };
+        let bytes = self.input.get(offset..offset.checked_add(length)?)?;
+        core::str::from_utf8(bytes).ok()?.chars().next()
     }
 
     fn parse_unicode_escape(&mut self) -> Result<char, SadError> {
@@ -777,6 +785,44 @@ mod tests {
         let mut raw = Sad::new();
         raw.insert("r", SadValue::text("\u{7f}ö漢\u{1f600}"))?;
         assert_eq!(raw.to_json_bytes()?, "{\"r\":\"\u{7f}ö漢\u{1f600}\"}".as_bytes());
+        Ok(())
+    }
+
+    #[test]
+    fn characters_of_every_width_are_read_up_to_the_end_of_the_string() -> Result<(), SadError> {
+        for text in ["x", "\u{e9}", "\u{20ac}", "\u{1f600}", "a\u{e9}\u{20ac}\u{1f600}z"] {
+            let source = format!(r#"{{"a":"{text}"}}"#);
+            assert_eq!(Sad::from_json_bytes(source.as_bytes())?.get_text("a"), Some(text));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_utf8_is_reported_where_it_is() {
+        let cases: [(&[u8], usize); 5] = [
+            (b"{\"a\":\"ok\xff\"}", 8),
+            (b"{\"a\":\"\xe2\x82\"}", 6),
+            (b"{\"a\":\"\xf0\x9f\x98", 6),
+            (b"{\"a\":\"\x80\"}", 6),
+            (b"{\"a\":\"\xed\xa0\x80\"}", 6),
+        ];
+        for (source, offset) in cases {
+            let found = Sad::from_json_bytes(source);
+            assert!(
+                matches!(found, Err(SadError::InvalidUtf8 { offset: at }) if at == offset),
+                "{source:?}: {found:?}"
+            );
+        }
+    }
+
+    /// Parsing must stay linear: this document took hours when each character cost the rest of it.
+    #[test]
+    fn a_long_string_is_parsed_in_time_linear_in_its_length() -> Result<(), SadError> {
+        let length = 4 * 1024 * 1024;
+        let mut source = Vec::from(&br#"{"a":""#[..]);
+        source.resize(source.len() + length, b'x');
+        source.extend_from_slice(br#""}"#);
+        assert_eq!(Sad::from_json_bytes(&source)?.get_text("a").map(str::len), Some(length));
         Ok(())
     }
 

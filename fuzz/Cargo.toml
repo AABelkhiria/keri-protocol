@@ -130,3 +130,10 @@ path = "fuzz_targets/version.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "truncation"
+path = "fuzz_targets/truncation.rs"
+test = false
+doc = false
+bench = false
