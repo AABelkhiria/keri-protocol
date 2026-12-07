@@ -20,13 +20,11 @@
 //! whether it was accepted, skipped or escrowed, and why. Storing the reply, escrowing it and
 //! asking for the signer's key state are the caller's.
 //!
-//! keripy also skips a signature made with the caller's own keys on a reply that did not originate
-//! locally, unless it runs in its default `lax` mode. That is a policy about the caller's identity,
-//! so it is left to the caller here.
+//! Skipping a signature made with the caller's own keys on a reply that did not originate locally
+//! is a policy about the caller's identity, so it is left to the caller.
 //!
-//! One behaviour differs. keripy indexes the signer's key list with each signature's index before
-//! checking the index is in range, so an index past the end raises `IndexError` and aborts the
-//! whole acceptance. Such a signature is skipped here instead, like any other that does not verify.
+//! A signature whose index is past the end of the signer's key list is skipped, like any other
+//! that does not verify.
 
 use keri_cesr::crypto::signature::IndexedSignature;
 use keri_cesr::crypto::verifier::VerificationKey;

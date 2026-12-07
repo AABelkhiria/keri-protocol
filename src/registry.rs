@@ -1,21 +1,18 @@
 //! TEL registry inception: the `vcp` event that creates a credential registry.
 //!
 //! This ports the pinned reference's `src/keri/core/vdring.ts`, whose only export is
-//! `vdr.incept`. The issuance and revocation TEL events live in `app/credentialing.ts`; nothing here
-//! constructs them.
+//! `vdr.incept`. The issuance and revocation TEL events are not constructed here.
 //!
 //! # Backers are text, not identifiers
 //!
-//! The reference validates nothing about a backer — its own pinned unit test commits the string
-//! `'a backer'`, space and all, into a registry identifier — so backers here are bounded text
-//! rather than [`IdentifierPrefix`] values, because refusing what the reference commits to would
+//! Backers are bounded text rather than [`IdentifierPrefix`] values, as in the reference, whose
+//! pinned unit test commits the string `'a backer'` into a registry identifier: refusing it would
 //! derive a different registry from the same inputs. The registry SAID seals whatever is given.
 //!
 //! # The nonce is required
 //!
-//! The reference defaults its nonce to `randomNonce()` from `app/coring.ts`. Here the nonce is a
-//! required builder input, exactly as a reply's timestamp is: a protocol crate reads no random
-//! source, so the client supplies its own randomness.
+//! The nonce is a required builder input, exactly as a reply's timestamp is: a protocol crate
+//! reads no random source, so the client supplies its own randomness.
 
 use core::fmt;
 use std::collections::BTreeSet;
@@ -37,8 +34,8 @@ pub const NONCE_LABEL: &str = "n";
 
 /// Largest accepted nonce, in bytes.
 ///
-/// The reference accepts any string; the bound exists because the nonce is caller- or
-/// network-supplied text that is committed into the event, and a qualified nonce is 44 characters.
+/// The bound exists because the nonce is caller- or network-supplied text that is committed into
+/// the event, and a qualified nonce is 44 characters.
 pub const MAX_NONCE_BYTES: usize = 256;
 /// Largest accepted backer identifier, in bytes.
 pub const MAX_BACKER_BYTES: usize = 256;
@@ -147,10 +144,8 @@ impl From<EventError> for RegistryError {
 
 /// Builds a registry inception (`vcp`) event; the reference's `vdr.incept`.
 ///
-/// The registry identifier is the event's own BLAKE3-256 digest — the reference's `code`
-/// parameter has no other usable value, because every alternative reads fields a registry
-/// inception does not carry — so it is derived, not chosen, and appears in both the `i` and `d`
-/// fields.
+/// The registry identifier is the event's own BLAKE3-256 digest, so it is derived, not chosen,
+/// and appears in both the `i` and `d` fields.
 ///
 /// ```
 /// use keri_protocol::prefix::IdentifierPrefix;
@@ -179,8 +174,7 @@ pub struct RegistryInceptionBuilder {
 impl RegistryInceptionBuilder {
     /// Starts a registry inception for the given issuer and nonce.
     ///
-    /// The nonce makes the registry identifier unique per creation; the reference defaults it to
-    /// its own random-nonce helper, while here it is a required input.
+    /// The nonce makes the registry identifier unique per creation, and is a required input.
     #[must_use]
     pub fn new(issuer: IdentifierPrefix, nonce: impl Into<String>) -> Self {
         Self {
@@ -229,8 +223,7 @@ impl RegistryInceptionBuilder {
         self.serialize(threshold)
     }
 
-    /// Runs every refusal the reference performs, plus this crate's bounds, and resolves the
-    /// backer threshold.
+    /// Checks the bounds and refusals, and resolves the backer threshold.
     fn validate(&self) -> Result<u32, RegistryError> {
         if self.nonce.len() > MAX_NONCE_BYTES {
             return Err(RegistryError::NonceTooLong {

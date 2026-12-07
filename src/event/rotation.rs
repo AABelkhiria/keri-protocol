@@ -94,8 +94,7 @@ pub struct RotationBuilder {
 impl RotationBuilder {
     /// Starts a rotation of `identifier` following the event whose digest is `prior`.
     ///
-    /// The reference leaves the identifier and prior digest optional and writes an event with the
-    /// corresponding field missing when either is absent; both are required here.
+    /// The identifier and prior digest are both required.
     #[must_use]
     pub fn new(identifier: IdentifierPrefix, prior: Said, sequence_number: u128, keys: Vec<VerificationKey>) -> Self {
         Self {
@@ -132,9 +131,7 @@ impl RotationBuilder {
 
     /// Commits to the digests of the keys this identifier may rotate to next.
     ///
-    /// Leaving this empty abandons the identifier. The reference cannot express that: its default
-    /// next threshold is at least one, and an explicit zero is rejected outright, so no rotation it
-    /// builds can ever be the last one.
+    /// Leaving this empty abandons the identifier.
     #[must_use]
     pub fn next_key_digests(mut self, digests: Vec<Digest>) -> Self {
         self.next_key_digests = digests;
@@ -314,9 +311,8 @@ impl RotationBuilder {
 
 /// Renders the witness threshold for a rotation event.
 ///
-/// The reference writes a zero threshold as text even under integer encoding, because its guard
-/// tests the value for truthiness before the encoding flag. That is reproduced exactly: it changes
-/// the bytes the event commits to.
+/// A zero threshold is written as text even under integer encoding, as the reference writes it:
+/// it changes the bytes the event commits to.
 fn rotation_witness_threshold_value(threshold: u32, encoding: ThresholdEncoding) -> SadValue {
     if threshold == 0 {
         return witness_threshold_value(threshold, ThresholdEncoding::Text);
@@ -362,7 +358,7 @@ mod tests {
                 "v", "t", "d", "i", "s", "p", "kt", "k", "nt", "n", "bt", "br", "ba", "a"
             ]
         );
-        // A rotation carries no configuration field; the reference accepts the argument and drops it.
+        // A rotation carries no configuration field.
         assert!(!event.sad().contains("c"));
         assert_eq!(event.kind(), EventKind::Rotation);
         Ok(())
@@ -414,7 +410,6 @@ mod tests {
 
     #[test]
     fn a_rotation_can_abandon_the_identifier() -> Result<(), Box<dyn Error>> {
-        // The reference can express this for an inception but never for a rotation.
         let event = builder()?.build()?;
         assert_eq!(event.sad().get_text("nt"), Some("0"));
         assert_eq!(event.sad().get("n"), Some(&SadValue::Array(Vec::new())));

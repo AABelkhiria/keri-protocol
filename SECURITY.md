@@ -42,8 +42,7 @@ from the final bytes, and a message whose declared size, SAID or prefix does not
 rejected rather than repaired. Thresholds are exact rationals; no floating point touches a protocol
 value.
 
-Where signify-ts and keripy disagree, or where signify-ts emits a structurally invalid message, the
-unsafe behavior is refused and the refusal is pinned by a fixture rather than reproduced.
+A structurally invalid or unsafe message is refused, and the refusal is pinned by a fixture.
 
 ## Randomness
 
@@ -57,8 +56,8 @@ events into a key event log, derive key state, check witness receipts against a 
 decide whether a delegation is approved. A verifier that trusts a message because its SAID and
 prefix check out, without validating the log it belongs to, has not validated it.
 
-Interoperability is pinned to signify-ts for everything it can emit and to keripy for the witness
-and receipt attachment groups it cannot. Other implementations have not been tested against.
+Interoperability is pinned to signify-ts and keripy. Other implementations have not been tested
+against.
 
 ## Dependencies
 

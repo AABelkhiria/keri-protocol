@@ -9,8 +9,6 @@
 //!
 //! This ports `query` from keripy's `src/keri/core/eventing.py`, the field layout keripy's
 //! `SerderKERI` enforces when reading one, and the query-block layout keripy's own askers write.
-//! The pinned signify-ts reference has no `qry` at all, not even in its ilk table, because KERIA
-//! queries on its behalf.
 //!
 //! # The query block
 //!
@@ -406,8 +404,8 @@ pub struct QueryBuilder {
 impl QueryBuilder {
     /// Starts a query of `route`, stamped at `timestamp`.
     ///
-    /// The timestamp is required for the same reason as on a reply: keripy defaults it to the
-    /// system clock, which would make the message and its SAID depend on when it was built.
+    /// The timestamp is required for the same reason as on a reply: reading the system clock
+    /// would make the message and its SAID depend on when it was built.
     #[must_use]
     pub fn new(route: impl Into<String>, timestamp: Timestamp) -> Self {
         Self {

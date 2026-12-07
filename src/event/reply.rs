@@ -38,8 +38,8 @@ pub const FIELD_LABELS: [&str; 6] = [
 
 /// Largest route this builder accepts, in bytes.
 ///
-/// The reference imposes no bound. Every route it uses is a short path such as `/end/role/add`;
-/// this ceiling exists so an untrusted route cannot inflate a message without limit.
+/// Routes in use are short paths such as `/end/role/add`; this ceiling exists so an untrusted
+/// route cannot inflate a message without limit.
 pub const MAX_ROUTE_BYTES: usize = 1024;
 
 /// A finished, serialized reply message.
@@ -192,9 +192,9 @@ pub struct ReplyBuilder {
 impl ReplyBuilder {
     /// Starts a reply addressed to `route`, stamped at `timestamp`.
     ///
-    /// The timestamp is required. The reference defaults it to the system clock, which makes the
-    /// message — and therefore its SAID — depend on when it was built; a caller that wants "now"
-    /// formats it and parses a [`Timestamp`].
+    /// The timestamp is required: reading the system clock would make the message — and therefore
+    /// its SAID — depend on when it was built. A caller that wants "now" formats it and parses a
+    /// [`Timestamp`].
     ///
     /// The route is a plain string; the typed route table, with the multisig and IPEX routes,
     /// belongs to the client.

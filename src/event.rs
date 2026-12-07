@@ -5,11 +5,9 @@
 //! builder produces a [`KeyEvent`] carrying the exact wire bytes together with the identifier and
 //! SAID a caller needs for the next event in the log.
 //!
-//! [`reply`] is the only supporting event builder the pinned signify-ts reference exports.
-//! [`receipt`] and [`query`] build and read the `rct` and `qry` messages that reference never
-//! constructs, ported from keripy instead, and [`key_state`] builds, reads and compares the key
-//! state record a `ksn` query is answered with. Validator-receipt and key-state messages have no
-//! builder in either reference's public API, so those are not invented here.
+//! [`reply`] is ported from the pinned signify-ts reference. [`receipt`] and [`query`] build and
+//! read the `rct` and `qry` messages, ported from keripy, and [`key_state`] builds, reads and
+//! compares the key state record a `ksn` query is answered with.
 //!
 //! [`exchange`] builds the routed message controllers send each other, together with the embedded
 //! messages and transposed attachments it carries. CESR attachments themselves are the

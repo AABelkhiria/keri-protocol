@@ -8,8 +8,7 @@
 //!
 //! This ports keripy's `KeyStateRecord` (`src/keri/db/basing.py`), the `state` function that
 //! builds and validates one (`src/keri/core/eventing.py`), and `diffState`
-//! (`src/keri/app/watching.py`), which compares a reported record against the local one. The
-//! pinned signify-ts reference only reads this shape from KERIA and never builds or checks it.
+//! (`src/keri/app/watching.py`), which compares a reported record against the local one.
 //!
 //! [`KeyStateBuilder`] applies every check keripy's `state` applies, and [`KeyStateRecord::from_sad`]
 //! applies the same checks to a record read from the wire, so a record of this type is always one
@@ -587,9 +586,6 @@ impl KeyStateBuilder {
 
 /// keripy's witness-threshold default for a key state: a simple majority, never zero, or zero with
 /// no witnesses.
-///
-/// keripy's `state` has a second default after this one, `ample`, which can never run because the
-/// first already assigned a value. The reachable default is reproduced.
 fn default_witness_threshold(witnesses: usize) -> Result<u32, EventError> {
     let count = u32::try_from(witnesses).map_err(|_| EventError::ValueOutOfRange {
         context: "witness count",
@@ -710,8 +706,7 @@ fn prefix_list(map: &Sad, label: &'static str) -> Result<Vec<IdentifierPrefix>, 
 
 /// Reads a threshold written as hexadecimal text or as weight arrays.
 ///
-/// keripy's deprecated `intive` option writes a numeric threshold as a JSON number; KERI does not,
-/// and neither does KERIA, so a number is refused as the wrong shape.
+/// A JSON number is refused as the wrong shape.
 fn threshold_field(map: &Sad, label: &'static str) -> Result<SigningThreshold, EventError> {
     let value = map.get(label).ok_or(EventError::UnexpectedFieldShape { label })?;
     threshold_value(value, label, false)

@@ -6,15 +6,9 @@
 //! and hashes the result. Substituting the real SAID afterwards cannot change any byte count, so
 //! the message the recipient hashes is byte-identical to the one the issuer hashed.
 //!
-//! This module ports `src/keri/core/saider.ts`. Two reference behaviors are deliberately not
-//! reproduced because they are unsafe rather than merely different:
-//!
-//! - The reference's default `verify` never inspects the SAD's own identifier field, so it returns
-//!   `true` for a message whose `d` is empty or holds an entirely different SAID. Rust requires the
-//!   field to match unless the caller explicitly asks for [`SaidVerification::digest_only`].
-//! - The reference's public `derive` inserts a missing label at the end of the field order rather
-//!   than rejecting it, silently changing the bytes being committed to. Rust requires the field to
-//!   already exist.
+//! This module ports `src/keri/core/saider.ts`. Verification requires the SAD's own identifier
+//! field to match unless the caller explicitly asks for [`SaidVerification::digest_only`], and
+//! derivation requires the labelled field to already exist.
 
 use core::fmt;
 use std::error::Error;
@@ -131,9 +125,8 @@ impl SaidVerification {
 
     /// Compares only the recomputed digest, ignoring what the data claims about itself.
     ///
-    /// This reproduces the pinned reference's default, which accepts a message whose identifier
-    /// field is empty or holds an unrelated SAID. Prefer [`Self::strict`] unless the caller has
-    /// already established the field's value by other means.
+    /// This accepts a message whose identifier field is empty or holds an unrelated SAID. Prefer
+    /// [`Self::strict`] unless the caller has already established the field's value by other means.
     #[must_use]
     pub const fn digest_only() -> Self {
         Self {
@@ -152,12 +145,11 @@ impl Default for SaidVerification {
 impl Said {
     /// Computes the identifier for `sad` and returns it with the completed data.
     ///
-    /// This is the reference's `saidify`, except that the input is borrowed rather than mutated.
+    /// This is the reference's `saidify`.
     ///
     /// # Errors
     ///
-    /// Returns [`SaidError::MissingLabelField`] when `label` is absent — the reference's public
-    /// `derive` instead appends it, changing the committed field order — and layered
+    /// Returns [`SaidError::MissingLabelField`] when `label` is absent, and layered
     /// [`SaidError::Sad`], [`SaidError::Serialization`], or [`SaidError::Crypto`] failures for
     /// invalid data, an invalid version string, or unencodable material.
     pub fn compute(sad: &Sad, algorithm: DigestAlgorithm, label: &str) -> Result<SaidComputation, SaidError> {
@@ -472,8 +464,7 @@ mod tests {
         said.verify(computed.sad(), DEFAULT_SAID_LABEL, SaidVerification::strict())?;
 
         // The original data has an empty `d`. The digest still matches, because derivation
-        // replaces that field either way -- which is precisely why the reference's default accepts
-        // it. Rust rejects it unless the caller opts out explicitly.
+        // replaces that field either way, so it is rejected unless the caller opts out explicitly.
         let original = reference_sad()?;
         assert!(matches!(
             said.verify(&original, DEFAULT_SAID_LABEL, SaidVerification::strict()),

@@ -74,8 +74,7 @@ impl SerializedEvent {
     pub fn from_sad(mut sad: Sad) -> Result<Self, SerializationError> {
         let declared = Self::require_version_field(&sad)?;
         // The version string is fixed width, so the encoding's length does not change when its
-        // size digits are rewritten. The reference relies on the same invariant, but reaches it
-        // only because its own version parser happens to accept exactly this shape.
+        // size digits are rewritten.
         let sized = sad.to_json_bytes()?;
         let size = u32::try_from(sized.len()).map_err(|_| SerializationError::MessageTooLarge {
             size: sized.len(),
@@ -171,9 +170,6 @@ impl SerializedEvent {
     }
 
     /// Returns the serialized size in bytes, which always equals `raw().len()`.
-    ///
-    /// The reference's equivalent accessor reports a JavaScript string length instead, so it
-    /// undercounts any message containing non-ASCII text.
     #[must_use]
     pub fn size(&self) -> usize {
         self.raw.len()
@@ -456,8 +452,8 @@ mod tests {
         let raw = event.raw();
         assert_eq!(usize::try_from(event.version_string().size())?, raw.len());
         assert_eq!(event.size(), raw.len());
-        // `ö` occupies two UTF-8 bytes but one UTF-16 code unit, so the reference's own `size`
-        // accessor — which reports a JavaScript string length — would undercount by exactly one.
+        // `ö` occupies two UTF-8 bytes but one UTF-16 code unit, so a string length would
+        // undercount by exactly one.
         let utf16_units = core::str::from_utf8(raw)?.chars().map(char::len_utf16).sum::<usize>();
         assert_eq!(utf16_units + 1, raw.len());
         Ok(())

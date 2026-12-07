@@ -23,8 +23,8 @@ pub const MAX_NESTING_DEPTH: usize = 64;
 
 /// Largest integer both this module and the reference represent exactly.
 ///
-/// JavaScript numbers are IEEE-754 doubles, so the pinned reference silently rounds integers of
-/// greater magnitude. Rejecting them keeps every accepted value byte-identical across languages.
+/// JavaScript numbers are IEEE-754 doubles, which cannot hold integers of greater magnitude
+/// exactly. Rejecting them keeps every accepted value byte-identical across languages.
 pub const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 /// Smallest integer both this module and the reference represent exactly.
@@ -33,8 +33,8 @@ pub const MIN_SAFE_INTEGER: i64 = -MAX_SAFE_INTEGER;
 /// One value inside self-addressing data.
 ///
 /// This is intentionally not a general JSON value: floating-point and out-of-safe-range numbers
-/// are unrepresentable because the reference cannot round-trip them without changing bytes, and a
-/// changed byte changes a SAID.
+/// are unrepresentable because they cannot round-trip across languages without changing bytes,
+/// and a changed byte changes a SAID.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum SadValue {
@@ -125,9 +125,7 @@ impl From<Sad> for SadValue {
 
 /// An ordered, duplicate-free map of field labels to values.
 ///
-/// Insertion order is the serialization order. The pinned reference inherits JavaScript object
-/// semantics, which hoist array-index-like keys ahead of the rest; that behavior is a JavaScript
-/// artifact rather than protocol order, so it is deliberately not reproduced.
+/// Insertion order is the serialization order, including for array-index-like keys.
 ///
 /// ```
 /// use keri_protocol::serialization::{Sad, SadValue};
@@ -156,9 +154,8 @@ impl Sad {
     ///
     /// # Errors
     ///
-    /// Returns [`SadError::DuplicateField`] when the label is already present. The reference keeps
-    /// the last value at the first position; silently choosing either would change bytes, so Rust
-    /// rejects the ambiguity.
+    /// Returns [`SadError::DuplicateField`] when the label is already present: silently keeping
+    /// either value would change bytes.
     pub fn insert(&mut self, label: impl Into<String>, value: impl Into<SadValue>) -> Result<(), SadError> {
         let label = label.into();
         if self.contains(&label) {
@@ -504,8 +501,8 @@ impl Parser<'_> {
                 });
             }
         }
-        // A fraction or exponent would force the reference through IEEE-754 renormalization, so
-        // the whole token is rejected rather than silently re-spelled on output.
+        // A fraction or exponent would go through IEEE-754 renormalization, so the whole token is
+        // rejected rather than silently re-spelled on output.
         if matches!(self.peek(), Some(b'.' | b'e' | b'E')) {
             return Err(SadError::UnsupportedNumber { offset: start });
         }
@@ -654,7 +651,7 @@ pub enum SadError {
         /// Maximum accepted nesting depth.
         maximum: usize,
     },
-    /// A number carries a fraction or exponent, which the reference renormalizes through IEEE-754.
+    /// A number carries a fraction or exponent, which IEEE-754 would renormalize.
     UnsupportedNumber {
         /// Byte offset where the number token begins.
         offset: usize,
@@ -758,7 +755,7 @@ mod tests {
     #[test]
     fn insertion_order_is_the_serialization_order() -> Result<(), SadError> {
         let mut sad = Sad::new();
-        // Deliberately array-index-like labels: the reference hoists these ahead of the rest.
+        // Deliberately array-index-like labels: they stay in insertion order.
         sad.insert("b", SadValue::Integer(1))?;
         sad.insert("1", SadValue::Integer(2))?;
         sad.insert("0", SadValue::Integer(3))?;

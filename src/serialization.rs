@@ -2,17 +2,12 @@
 //!
 //! This module ports the declarations of the pinned reference's
 //! `src/keri/core/core.ts`: the `Protocols` and `Serials` enums, the `Version` value with its
-//! `Vrsn_1_0` default, the `VERFULLSIZE` bound, and the `versify`/`deversify` pair. The
-//! stringly-typed reference values become validated Rust types; the version string itself is the
-//! [`VersionString`] value whose canonical text form is produced by [`fmt::Display`] and parsed by
-//! [`FromStr`].
+//! `Vrsn_1_0` default, the `VERFULLSIZE` bound, and the `versify`/`deversify` pair, as validated
+//! Rust types; the version string itself is the [`VersionString`] value whose canonical text form
+//! is produced by [`fmt::Display`] and parsed by [`FromStr`].
 //!
 //! Parsing is strict: exactly [`VersionString::FULL_SIZE`] bytes, anchored at both ends, lowercase
-//! hexadecimal digits, and a `_` terminator. The pinned reference instead scans with an unanchored
-//! regular expression, accepts arbitrary surrounding text, coerces hexadecimal version digits with
-//! decimal semantics (`a`–`f` become `NaN`), mutates a module-global default `Version` object on
-//! every successful parse, and emits out-of-range sizes as overlong invalid strings. None of
-//! those behaviors is reproduced.
+//! hexadecimal digits, and a `_` terminator.
 
 mod event;
 mod sad;
@@ -133,8 +128,7 @@ impl TryFrom<&str> for SerializationKind {
 ///
 /// Source: `Version` and `Vrsn_1_0` in the pinned `src/keri/core/core.ts`. Each component is one
 /// lowercase hexadecimal digit on the wire, so values above [`ProtocolVersion::MAX_COMPONENT`] are
-/// unrepresentable and rejected at construction. The reference instead emits two characters for
-/// such values, producing an invalid version string.
+/// unrepresentable and rejected at construction.
 ///
 /// Fields are private, so an unvalidated value cannot be built outside this module:
 ///
@@ -242,9 +236,7 @@ impl VersionString {
     ///
     /// # Errors
     ///
-    /// Returns [`VersionError::SizeOutOfRange`] when `size` exceeds [`Self::MAX_SIZE`]. The
-    /// reference's `versify` instead emits seven or more size digits, producing an invalid
-    /// version string.
+    /// Returns [`VersionError::SizeOutOfRange`] when `size` exceeds [`Self::MAX_SIZE`].
     pub const fn new(
         protocol: Protocol,
         version: ProtocolVersion,
@@ -301,8 +293,7 @@ impl fmt::Display for VersionString {
 impl FromStr for VersionString {
     type Err = VersionError;
 
-    /// Parses one complete, anchored version string; the strict form of the reference's
-    /// `deversify`.
+    /// Parses one complete, anchored version string; the reference's `deversify`.
     ///
     /// # Errors
     ///
@@ -568,7 +559,7 @@ mod tests {
             VersionString::from_str("KERI10JSON000000-"),
             Err(VersionError::MissingTerminator)
         ));
-        // The reference's unanchored regular expression accepts this embedded form.
+        // The version string must be the whole input.
         assert!(matches!(
             VersionString::from_str("XXKERI10JSON00011c_YY"),
             Err(VersionError::InvalidLength { length: 21 })

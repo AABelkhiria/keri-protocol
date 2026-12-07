@@ -48,8 +48,6 @@ pub enum AmpleMode {
 ///
 /// Returns [`EventError::FaultToleranceTooHigh`] when an explicit `faults` is so large that no
 /// threshold can satisfy both majorities, matching the reference's `f is too big for n` rejection.
-/// The reference additionally clamps a negative witness count to zero; `u32` makes that
-/// unrepresentable.
 pub fn ample(witnesses: u32, faults: Option<u32>, mode: AmpleMode) -> Result<u32, EventError> {
     let total = u64::from(witnesses);
     if let Some(declared) = faults {
@@ -143,7 +141,7 @@ mod tests {
     #[test]
     fn the_two_majorities_agree_except_where_the_fault_estimates_differ() -> Result<(), EventError> {
         // Six and nine are the only counts below ten where the floor and ceiling fault estimates
-        // disagree, which is the whole reason the reference evaluates both.
+        // disagree, which is the whole reason both are evaluated.
         for (witnesses, weak, strong) in REFERENCE_TABLE {
             if witnesses == 6 || witnesses == 9 {
                 assert_ne!(weak, strong, "n = {witnesses}");
@@ -187,9 +185,9 @@ mod tests {
 
     #[test]
     fn extreme_counts_stay_in_range() -> Result<(), EventError> {
-        // The reference clamps a negative count to zero; `u32` makes that unrepresentable, so the
-        // only boundaries left are the width extremes. A threshold for the widest possible witness
-        // set is still just over half of it, and the intermediate arithmetic does not overflow.
+        // `u32` makes a negative count unrepresentable, so the only boundaries left are the width
+        // extremes. A threshold for the widest possible witness set is still just over half of it,
+        // and the intermediate arithmetic does not overflow.
         assert_eq!(ample(u32::MAX, None, AmpleMode::Weak)?, 2_863_311_530);
         assert_eq!(ample(u32::MAX, Some(0), AmpleMode::Weak)?, 2_147_483_648);
         // Tolerating every witness as faulty leaves nobody to form a majority.

@@ -11,8 +11,7 @@ use std::str::FromStr;
 
 /// One configuration trait constraining an identifier.
 ///
-/// Source: `TraitCodex` in the pinned `src/keri/app/habery.ts`. The reference passes these as bare
-/// strings; a protocol code table is an enum here.
+/// Source: `TraitCodex` in the pinned `src/keri/app/habery.ts`.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ConfigurationTrait {
     /// `EO` — only establishment events are allowed in this identifier's key event log.

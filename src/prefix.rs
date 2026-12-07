@@ -12,22 +12,9 @@
 //!   serializes, and hashes the result — the same trick [`crate::said`] uses, applied to two
 //!   fields at once so the finished event commits to itself.
 //!
-//! This module ports `src/keri/core/prefixer.ts`. Four reference behaviors are deliberately not
-//! reproduced:
-//!
-//! - The public `derive` and `verify` methods gate on `sad['i']`, the *identifier* field, instead
-//!   of `sad['t']`, the event kind. Both therefore throw `Non-incepting ilk` for every real event,
-//!   and `verify(sad, true)` can never return `true`: reaching the comparison requires `i` to be
-//!   the literal text `icp`, which is exactly what the comparison then rejects. Rust gates on the
-//!   event kind and makes [`PrefixVerification::Strict`] the default and the useful case.
-//! - The transferable basic derivation's key-code check is written `verfer.code in [MtrDex.Ed25519]`,
-//!   which tests array *property keys* and is therefore never true. A non-transferable `B` key
-//!   passed to a transferable `D` derivation silently produces a `B` prefix. Rust rejects the
-//!   mismatch.
-//! - Non-transferable *verification* checks only the next-key field, though its own derivation also
-//!   rejects backers and anchors. Rust verifies by re-deriving, so all three are checked.
-//! - Self-addressing verification mutates the caller's event, leaving the identifier and SAID
-//!   fields full of placeholder characters. Rust borrows the data and clones internally.
+//! This module ports `src/keri/core/prefixer.ts`. Derivation and verification gate on the event
+//! kind, a key's code must match the derivation asked for, and verification re-derives from
+//! borrowed data, so every derivation check applies and the caller's event is untouched.
 
 use core::fmt;
 use std::error::Error;
@@ -218,9 +205,7 @@ pub enum IdentifierPrefix {
 pub enum PrefixVerification {
     /// Requires the event's identifier field to claim this prefix.
     ///
-    /// This is the default and the right policy for anything received from a peer. It is the check
-    /// the reference's `prefixed` flag intends but can never perform, because its own event-kind
-    /// gate rejects every event whose identifier field is not the literal text `icp`.
+    /// This is the default and the right policy for anything received from a peer.
     #[default]
     Strict,
     /// Checks only that this prefix derives from the event, ignoring what the event claims.
@@ -275,8 +260,7 @@ impl IdentifierPrefix {
     /// Re-derives this prefix from `sad` and checks that the result is this prefix.
     ///
     /// Because verification re-derives, every invariant [`Self::derive`] enforces is enforced here
-    /// too. The reference's non-transferable verification instead checks only the next-key field,
-    /// accepting an event with backers or anchors that its own derivation would have rejected.
+    /// too.
     ///
     /// # Errors
     ///
@@ -450,11 +434,9 @@ fn single_verification_key(sad: &Sad, expected: DerivationCode) -> Result<Verifi
 
 /// Returns whether a field is absent, an empty list, or empty text.
 ///
-/// The reference reads `.length`, which is why both the empty list an inception event normally
-/// carries and the empty string the pinned unit test uses count as empty. A value with no length —
-/// a nested block, a number — reads as `undefined > 0`, so the reference silently treats it as
-/// empty; `null` throws a `TypeError` instead. Rust reports every such value as non-empty rather
-/// than ignoring content it cannot interpret, which rejects strictly more than the reference does.
+/// Both the empty list an inception event normally carries and the empty string the pinned unit
+/// test uses count as empty. Any other value — a nested block, a number, `null` — is non-empty:
+/// content that cannot be interpreted is not ignored.
 fn is_empty_field(sad: &Sad, label: &str) -> bool {
     match sad.get(label) {
         None => true,
@@ -748,7 +730,6 @@ mod tests {
 
     #[test]
     fn a_mismatched_key_code_is_rejected() -> Result<(), Box<dyn Error>> {
-        // The reference's transferable check is a no-op, so it silently returns a `B` prefix here.
         let non_transferable = pinned_inception(PINNED_KEY_NONTRANSFERABLE)?;
         assert!(matches!(
             IdentifierPrefix::derive(&non_transferable, PrefixDerivation::Ed25519),
@@ -948,8 +929,6 @@ mod tests {
 
     #[test]
     fn verification_does_not_disturb_the_caller_s_event() -> Result<(), Box<dyn Error>> {
-        // The reference's self-addressing verification mutates the event it is handed, leaving the
-        // identifier and SAID fields full of placeholder characters.
         let inception = pinned_inception(PINNED_KEY)?;
         let prefix = IdentifierPrefix::derive(&inception, PrefixDerivation::Blake3_256)?;
         let before = inception.clone();
@@ -1056,8 +1035,7 @@ mod tests {
         assert!(is_empty_field(&sad, "empty_list"));
         assert!(!is_empty_field(&sad, "text"));
         assert!(!is_empty_field(&sad, "list"));
-        // The reference reads `undefined > 0` for these and treats them as empty; Rust does not
-        // ignore content it cannot interpret.
+        // Content that cannot be interpreted is not ignored.
         assert!(!is_empty_field(&sad, "block"));
         assert!(!is_empty_field(&sad, "null"));
         Ok(())

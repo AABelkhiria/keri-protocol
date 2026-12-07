@@ -4,8 +4,8 @@ KERI protocol messages in Rust: key events, exchange and reply messages, the TEL
 inception, self-addressing identifiers and prefixes, exact signing thresholds, deterministic
 serialization, and CESR attachments. The behavior and wire bytes match
 [signify-ts](https://github.com/WebOfTrust/signify-ts), checked against fixtures it generates;
-the two attachment groups signify-ts cannot emit are checked against
-[keripy](https://github.com/WebOfTrust/keripy) instead.
+the witness and receipt attachment groups are checked against
+[keripy](https://github.com/WebOfTrust/keripy).
 
 Extracted from the signify-rs project.
 

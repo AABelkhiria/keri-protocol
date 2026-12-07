@@ -2,7 +2,7 @@
 //!
 //! This ports the `Ilks` table of the pinned reference's `src/keri/core/core.ts`: the fourteen
 //! three-character message-type codes carried in the `t` field of KERI key events, TEL registry
-//! events, and exchange messages, plus `qry`, which that table lacks and keripy's `Ilks` declares.
+//! events, and exchange messages, plus `qry` from keripy's `Ilks`.
 //! Unknown ilk text is a typed error, never an implicit string.
 
 use core::fmt;
@@ -53,7 +53,7 @@ pub enum EventKind {
     BackedIssuance,
     /// TEL backed credential revocation event, ilk `brv`.
     BackedRevocation,
-    /// Query message, ilk `qry`. Declared by keripy, absent from the signify-ts table.
+    /// Query message, ilk `qry`, from keripy's `Ilks`.
     Query,
 }
 

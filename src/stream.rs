@@ -6,11 +6,9 @@
 //! message off the front of a stream, [`Attachments::parse`] reads the counted groups behind an
 //! event into typed signatures, couples and seals, and [`parse_stream`] walks a whole stream.
 //!
-//! This ports `msgParsator` from keripy's `src/keri/core/parsing.py`, the canonical KERI
-//! implementation, for the text domain of the KERI v1 count codes. The pinned signify-ts reference
-//! has no stream parser: it never receives a KERI stream because KERIA parses on its behalf, so
-//! keripy is the reference here. Binary (`qb2`) attachment streams, which keripy also accepts,
-//! are refused with [`StreamError::BinaryStreamUnsupported`].
+//! This ports `msgParsator` from keripy's `src/keri/core/parsing.py` for the text domain of the
+//! KERI v1 count codes. Binary (`qb2`) attachment streams are refused with
+//! [`StreamError::BinaryStreamUnsupported`].
 //!
 //! # Groups
 //!
@@ -30,16 +28,14 @@
 //!
 //! Groups a key event log never carries, SAD path signature groups (`-J`, `-K`) and ESSR payloads
 //! (`-Z`), are refused with [`StreamError::UnsupportedGroup`] rather than skipped: dropping a
-//! signature group silently would turn a signed message into an unsigned one. keripy's parser
-//! refuses `-K` and the `-J` its own writer produces, and drops the one `-J` layout it reads. Pathed material
-//! (`-L`) belongs to exchange messages. keripy keeps it opaque at this layer, so a group is kept
-//! whole as a [`PathedMaterial`] and split only when its consumer asks.
+//! signature group silently would turn a signed message into an unsigned one. Pathed material
+//! (`-L`) belongs to exchange messages. As in keripy it is opaque at this layer, so a group is
+//! kept whole as a [`PathedMaterial`] and split only when its consumer asks.
 //!
 //! # Strictness
 //!
 //! A receipt couple whose key is transferable is rejected while parsing, as
-//! [`ReceiptCouple::new`] rejects it while composing. keripy's parser accepts the couple and its
-//! event processor rejects it one step later; the outcome is the same, the error arrives sooner.
+//! [`ReceiptCouple::new`] rejects it while composing.
 //!
 //! Nothing here verifies a signature or looks up key state. The parser establishes what a message
 //! claims; a validator decides whether to believe it.

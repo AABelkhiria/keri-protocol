@@ -1,11 +1,10 @@
 //! Message timestamps.
 //!
 //! Reply messages carry a `dt` field holding an ISO-8601 datetime with microsecond precision and
-//! an explicit UTC offset, for example `2021-06-27T21:26:21.233257+00:00`. The reference builds
-//! one from the system clock and accepts any string a caller supplies without checking it, so a
-//! typo silently becomes part of the message a SAID commits to.
+//! an explicit UTC offset, for example `2021-06-27T21:26:21.233257+00:00`. An unchecked string
+//! would let a typo silently become part of the message a SAID commits to.
 //!
-//! [`Timestamp`] validates the shape instead, and a caller always supplies it: reading the clock
+//! [`Timestamp`] validates the shape, and a caller always supplies it: reading the clock
 //! inside a protocol crate would make event construction non-deterministic and untestable. An
 //! application that wants "now" formats it with whatever time library it already uses and parses
 //! the result here.
@@ -20,9 +19,8 @@ const TIMESTAMP_LENGTH: usize = 32;
 /// One validated message timestamp.
 ///
 /// The canonical form is `YYYY-MM-DDThh:mm:ss.ffffff±hh:mm`, exactly
-/// [`Timestamp::LENGTH`] ASCII bytes. This is the form the reference emits: it takes
-/// JavaScript's millisecond-precision `toISOString` and rewrites the trailing `Z` as
-/// `000+00:00`, so the fractional part is always six digits and the offset always explicit.
+/// [`Timestamp::LENGTH`] ASCII bytes. This is the form the reference emits: the fractional
+/// part is always six digits and the offset always explicit.
 ///
 /// ```
 /// use keri_protocol::event::timestamp::Timestamp;
@@ -31,7 +29,7 @@ const TIMESTAMP_LENGTH: usize = 32;
 /// let stamp: Timestamp = "2021-06-27T21:26:21.233257+00:00".parse()?;
 /// assert_eq!(stamp.as_str(), "2021-06-27T21:26:21.233257+00:00");
 ///
-/// // The reference accepts any string here; a malformed one would be committed to by the SAID.
+/// // A malformed stamp would be committed to by the SAID.
 /// assert!("not-a-timestamp".parse::<Timestamp>().is_err());
 /// assert!("2021-06-27T21:26:21.233Z".parse::<Timestamp>().is_err());
 /// # Ok(())
@@ -260,14 +258,13 @@ mod tests {
 
     #[test]
     fn the_shape_the_reference_emits_is_accepted() -> Result<(), TimestampError> {
-        // The reference rewrites JavaScript's trailing `Z` as `000+00:00`, so the fraction is
-        // always six digits and the offset always explicit.
+        // The fraction is always six digits and the offset always explicit.
         for text in [
             "2026-08-19T11:09:42.076000+00:00",
             "2020-08-22T17:50:12.988921+00:00",
             "1970-01-01T00:00:00.000000+00:00",
             "9999-12-31T23:59:60.999999+00:00",
-            // A non-UTC offset is legitimate even though the reference never emits one.
+            // A non-UTC offset is legitimate.
             "2021-06-27T21:26:21.233257-05:00",
             "2021-06-27T21:26:21.233257+05:30",
         ] {
@@ -278,7 +275,6 @@ mod tests {
 
     #[test]
     fn malformed_stamps_are_rejected_with_a_typed_reason() {
-        // The reference accepts every one of these and commits the SAID to them.
         assert!(matches!(
             Timestamp::parse("not-a-timestamp"),
             Err(TimestampError::InvalidLength { length: 15 })
@@ -287,7 +283,7 @@ mod tests {
             Timestamp::parse(""),
             Err(TimestampError::InvalidLength { length: 0 })
         ));
-        // JavaScript's own `toISOString` output is too short, which is why the reference pads it.
+        // JavaScript's own `toISOString` output is too short.
         assert!(matches!(
             Timestamp::parse("2021-06-27T21:26:21.233Z"),
             Err(TimestampError::InvalidLength { .. })

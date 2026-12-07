@@ -18,8 +18,7 @@ use crate::threshold::SigningThreshold;
 /// changes the bytes an event commits to and therefore its identifier — two events that differ
 /// only in this encoding have different SAIDs.
 ///
-/// The reference applies it inconsistently, and both inconsistencies are reproduced because they
-/// are observable on the wire:
+/// Inception and rotation apply it differently, matching the reference on the wire:
 ///
 /// - Inception honors it for all three fields; rotation honors it only for `bt`, always writing
 ///   `kt` and `nt` as text.
@@ -191,8 +190,7 @@ pub fn check_signing_threshold(threshold: &SigningThreshold, keys: usize) -> Res
 /// Rejects a next-key threshold that the listed digests could never satisfy.
 ///
 /// A zero threshold is allowed here and means the identifier is being abandoned: no rotation will
-/// ever be accepted. The reference compares this threshold against the *current* key count instead
-/// of the digest count, which is its defect.
+/// ever be accepted.
 ///
 /// # Errors
 ///

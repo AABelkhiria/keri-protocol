@@ -63,9 +63,9 @@ const FIELD_LABELS: [&str; 11] = [
 
 /// Largest embed label this builder accepts, in bytes.
 ///
-/// The reference imposes no bound. Every label it uses is a three- or four-character message kind
-/// such as `acdc` or `icp`; this ceiling exists because the label is written into an attachment
-/// path, where an unbounded one would inflate every transposed group.
+/// Labels in use are three- or four-character message kinds such as `acdc` or `icp`; this
+/// ceiling exists because the label is written into an attachment path, where an unbounded one
+/// would inflate every transposed group.
 pub const MAX_EMBED_LABEL_BYTES: usize = 64;
 
 /// One message embedded in an exchange, with the attachments that authorise it.
@@ -75,9 +75,8 @@ pub const MAX_EMBED_LABEL_BYTES: usize = 64;
 /// `-e-<label>`.
 ///
 /// The label is validated as an attachment-path component at construction, so a label that would
-/// produce an ambiguous or unencodable path cannot reach a message. The reference validates only
-/// when an attachment is present, and its `-` check happens too late to matter: a label such as
-/// `a-b` yields the path `-e-a-b`, which parses back as three components naming a different field
+/// produce an ambiguous or unencodable path cannot reach a message: a label such as `a-b` would
+/// yield the path `-e-a-b`, which parses back as three components naming a different field
 /// entirely.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExchangeEmbed {
@@ -480,9 +479,8 @@ pub struct ExchangeBuilder {
 impl ExchangeBuilder {
     /// Starts an exchange message from `sender` to `recipient`, stamped at `timestamp`.
     ///
-    /// All four are required. The reference takes the sender and recipient as free text and
-    /// defaults the timestamp to the system clock; here they are the validated types the protocol
-    /// means, and a caller that wants "now" formats it and parses a [`Timestamp`].
+    /// All four are required, as the validated types the protocol means; a caller that wants
+    /// "now" formats it and parses a [`Timestamp`].
     ///
     /// The route is a plain string; the typed route table — the multisig and IPEX constants —
     /// belongs to the client.
@@ -555,8 +553,7 @@ impl ExchangeBuilder {
                 length: self.route.len(),
             });
         }
-        // The reference spreads the payload over the recipient it just wrote, so a payload field
-        // silently replaces the addressee the attribute block names.
+        // A payload field may not replace the addressee the attribute block names.
         if self.payload.contains(IDENTIFIER_LABEL) {
             return Err(EventError::PayloadOverridesRecipient {
                 label: IDENTIFIER_LABEL,
@@ -746,8 +743,7 @@ mod tests {
 
     #[test]
     fn a_payload_may_not_replace_the_recipient() -> Result<(), Box<dyn Error>> {
-        // Upstream the payload is spread over the recipient, so this field silently readdresses
-        // the attribute block while `rp` still names someone else.
+        // This field would readdress the attribute block while `rp` still names someone else.
         let mut payload = Sad::new();
         payload.insert("i", SadValue::text("EOTHERTHANTHERECIPIENT"))?;
         assert!(matches!(
@@ -839,9 +835,8 @@ mod tests {
 
     #[test]
     fn an_empty_attachment_still_transposes_its_path() -> Result<(), Box<dyn Error>> {
-        // The reference's guard is `atc == undefined`, so an empty attachment writes the path with
-        // nothing after it; the behavior is reproduced because a group naming a field with no
-        // material is harmless and the bytes must match.
+        // An empty attachment writes the path with nothing after it, as the reference does: a
+        // group naming a field with no material is harmless and the bytes must match.
         let event = embedded()?;
         let message = builder()?
             .embeds(vec![ExchangeEmbed::new("vcp", &event)?.with_attachment(Vec::new())?])
@@ -853,7 +848,7 @@ mod tests {
     #[test]
     fn embed_labels_are_validated_as_path_components() -> Result<(), Box<dyn Error>> {
         let event = embedded()?;
-        // `-` separates path components, so upstream `a-b` yields a path naming `e`, `a`, `b`.
+        // `-` separates path components, so `a-b` would yield a path naming `e`, `a`, `b`.
         assert!(matches!(
             ExchangeEmbed::new("a-b", &event),
             Err(EventError::InvalidEmbedLabel { .. })
@@ -866,8 +861,7 @@ mod tests {
             ExchangeEmbed::new("", &event),
             Err(EventError::InvalidEmbedLabel { .. })
         ));
-        // A purely numeric label is an ordinal in a path, and JavaScript hoists it ahead of the
-        // other fields, so the reference's own byte order would differ from the insertion order.
+        // A purely numeric label is an ordinal in a path.
         assert!(matches!(
             ExchangeEmbed::new("0", &event),
             Err(EventError::InvalidEmbedLabel { .. })
@@ -909,7 +903,7 @@ mod tests {
         let event = embedded()?;
         let embed = ExchangeEmbed::new("vcp", &event)?;
 
-        // The reference divides by four and rounds down, leaving the remainder outside the count.
+        // A remainder would fall outside the quadlet count.
         assert!(matches!(
             embed.clone().with_attachment(b"-AAB-AABAB".to_vec()),
             Err(EventError::NonIntegralAttachment { label, length: 10 }) if label == "vcp"

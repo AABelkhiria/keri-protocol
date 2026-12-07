@@ -2,8 +2,7 @@
 //!
 //! A threshold is either an unsigned hexadecimal signature count or one or more ordered clauses
 //! of exact rational weights. Every weighted clause must independently sum to at least one. This
-//! module deliberately uses checked integer arithmetic rather than the pinned TypeScript
-//! reference's floating-point satisfaction checks.
+//! module uses checked integer arithmetic throughout.
 
 use std::{error::Error, fmt, num::NonZeroU128, str::FromStr};
 
@@ -419,8 +418,8 @@ impl SigningThreshold {
 
     /// Parses numeric threshold limen from exact CESR qualified-Base64 text.
     ///
-    /// The pinned reference does not implement weighted limen/Bexter construction, so this method
-    /// accepts numeric material only.
+    /// Weighted limen/Bexter construction is not implemented, so this method accepts numeric
+    /// material only.
     ///
     /// # Errors
     ///
@@ -493,8 +492,7 @@ impl SigningThreshold {
 
     /// Returns numeric limen as UTF-8 CESR qualified-Base64 bytes.
     ///
-    /// Weighted limen is `None` because the pinned reference leaves Bexter-backed weighted limen
-    /// unfinished.
+    /// Weighted limen is `None`: Bexter-backed weighted limen is not implemented.
     ///
     /// # Errors
     ///

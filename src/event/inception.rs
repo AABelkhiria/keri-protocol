@@ -165,9 +165,7 @@ impl InceptionBuilder {
     /// Chooses how the identifier prefix is derived.
     ///
     /// By default a single key with no delegator becomes a basic prefix — the key *is* the
-    /// identifier — and anything else becomes self-addressing. The reference instead throws
-    /// `Empty Material` for a multi-key inception with no explicit derivation, so multisig
-    /// inception is unreachable through its documented path.
+    /// identifier — and anything else becomes self-addressing.
     #[must_use]
     pub fn prefix_derivation(mut self, derivation: PrefixDerivation) -> Self {
         self.derivation = Some(derivation);
@@ -190,8 +188,8 @@ impl InceptionBuilder {
     /// Returns [`EventError::SigningThresholdIsZero`],
     /// [`EventError::SigningThresholdExceedsKeys`], or
     /// [`EventError::NextThresholdExceedsDigests`] for a threshold no key set could satisfy;
-    /// [`EventError::UnrepresentableNextThreshold`] for the one threshold combination the
-    /// reference writes as a missing field; [`EventError::DuplicateWitness`] and
+    /// [`EventError::UnrepresentableNextThreshold`] for a threshold combination that cannot be
+    /// written; [`EventError::DuplicateWitness`] and
     /// [`EventError::InvalidWitnessThreshold`] for an unusable witness set;
     /// [`EventError::DelegatedPrefixMustBeDigestive`] when a delegated identifier is given a basic
     /// derivation; and layered failures for material that cannot be encoded.
@@ -309,11 +307,10 @@ fn threshold_field(threshold: &SigningThreshold, encoding: ThresholdEncoding) ->
 
 /// Renders the next-key threshold for an inception event.
 ///
-/// The reference decides this field's encoding from the *current* threshold rather than this one.
-/// That is reproduced exactly, because it changes the bytes the identifier commits to: a weighted
-/// current threshold makes the next threshold textual even under integer encoding. The one
-/// combination the reference cannot express — numeric current, weighted next, integer encoding —
-/// makes it emit an event with no next-threshold field at all, so Rust refuses instead.
+/// As in the reference, the *current* threshold decides this field's encoding, which changes the
+/// bytes the identifier commits to: a weighted current threshold makes the next threshold textual
+/// even under integer encoding. Numeric current, weighted next and integer encoding cannot be
+/// combined, and are refused.
 fn next_threshold_field(
     signing: &SigningThreshold,
     next: &SigningThreshold,
@@ -401,8 +398,7 @@ mod tests {
         assert_eq!(non_transferable.identifier().qb64()?, NON_TRANSFERABLE);
         assert!(!non_transferable.identifier().is_transferable());
 
-        // More than one key cannot be a basic prefix, so the event digests itself. The reference
-        // throws `Empty Material` here instead.
+        // More than one key cannot be a basic prefix, so the event digests itself.
         let multisig = InceptionBuilder::new(vec![key(TRANSFERABLE)?, key(SECOND)?])
             .next_key_digests(vec![digest()?])
             .build()?;
@@ -448,8 +444,7 @@ mod tests {
                 .build(),
             Err(EventError::SigningThresholdExceedsKeys { required: 2, keys: 1 })
         ));
-        // The next threshold is checked against the digests, not the keys -- the reference checks
-        // it against the keys, which is its defect.
+        // The next threshold is checked against the digests, not the keys.
         assert!(matches!(
             InceptionBuilder::new(vec![key(TRANSFERABLE)?])
                 .next_key_digests(vec![digest()?])
@@ -529,7 +524,7 @@ mod tests {
             .next_threshold(SigningThreshold::numeric(1))
             .threshold_encoding(ThresholdEncoding::Integer)
             .build()?;
-        // The reference reads the *current* threshold when choosing this field's encoding.
+        // The *current* threshold chooses this field's encoding.
         assert_eq!(event.sad().get("nt"), Some(&SadValue::text("1")));
         assert_eq!(
             event.sad().get("kt"),

@@ -15,13 +15,10 @@
 //! establishes what a reply asserts, and whoever holds the stored replies decides whether it is
 //! newer than what they have.
 //!
-//! keripy's router matches a route against its templates in full and ignoring case, then each
-//! handler checks the literal part again with a case-sensitive `startswith`. The literal parts
-//! are therefore effectively lowercase, and that is what is matched here.
+//! The literal parts of a route are lowercase and matched exactly, which is what keripy accepts.
 //!
-//! Two checks are stricter than keripy's. A watcher reply's `cid` and `oid`, and every route
-//! parameter, must be valid identifier prefixes; keripy stores them as given. Both are always
-//! prefixes when keripy itself writes them.
+//! A watcher reply's `cid` and `oid`, and every route parameter, must be valid identifier
+//! prefixes.
 
 use core::fmt;
 use std::str::FromStr;

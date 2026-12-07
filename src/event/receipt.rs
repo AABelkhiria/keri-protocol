@@ -8,13 +8,12 @@
 //! differ only in what they attach.
 //!
 //! This ports `receipt` from keripy's `src/keri/core/eventing.py`, and the field layout keripy's
-//! `SerderKERI` enforces when it reads one back. The pinned signify-ts reference declares the
-//! `rct` ilk but never constructs or parses one, because KERIA receipts events on its behalf.
+//! `SerderKERI` enforces when it reads one back.
 //!
 //! A receipt is signed and attached with the same [`SignedMessageBuilder`] as a key event, and read
-//! back with [`stream`]: this module builds the message and extracts its fields, nothing more. The
-//! checks keripy's `processReceipt` makes, that the named event exists locally and that its SAID
-//! matches, belong to a validator that holds a log.
+//! back with [`stream`]: this module builds the message and extracts its fields, nothing more.
+//! Checking that the named event exists locally and that its SAID matches belongs to a validator
+//! that holds a log.
 //!
 //! [`SignedMessageBuilder`]: crate::attachment::SignedMessageBuilder
 //! [`stream`]: crate::stream

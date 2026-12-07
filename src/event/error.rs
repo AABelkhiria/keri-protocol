@@ -32,9 +32,6 @@ pub enum EventError {
         keys: usize,
     },
     /// The next-key threshold needs more digests than the event lists.
-    ///
-    /// The reference compares this threshold against the *current* key count instead, which both
-    /// rejects a valid rotation commitment and accepts an unsatisfiable one.
     NextThresholdExceedsDigests {
         /// Key positions the threshold requires.
         required: u128,
@@ -48,9 +45,8 @@ pub enum EventError {
     },
     /// The next threshold is weighted while the current one is numeric under integer encoding.
     ///
-    /// The reference emits an event with **no** next-threshold field at all in this case, because
-    /// it selects the field's encoding from the current threshold and then writes an undefined
-    /// value. Rust refuses rather than producing a structurally invalid event.
+    /// The next threshold takes its encoding from the current one, and a weighted threshold has
+    /// no integer form.
     UnrepresentableNextThreshold,
     /// A witness list contains the same identifier twice.
     DuplicateWitness {
@@ -94,9 +90,8 @@ pub enum EventError {
     },
     /// An exchange payload carries the identifier label, which names the recipient.
     ///
-    /// The reference merges the payload over the recipient it just wrote, so a payload field
-    /// silently replaces the addressee inside the attribute block while the top-level recipient
-    /// field still names someone else.
+    /// Such a field would replace the addressee inside the attribute block while the top-level
+    /// recipient field still names someone else.
     PayloadOverridesRecipient {
         /// Field label the payload may not carry.
         label: &'static str,
@@ -109,8 +104,7 @@ pub enum EventError {
     /// An embed label collides with one the embeds block itself writes.
     ///
     /// The identifier label carries the block's own SAID, and a version label makes the block look
-    /// like a versioned message to the SAID machinery. The reference destroys the embed in the
-    /// first case and throws in the second.
+    /// like a versioned message to the SAID machinery.
     ReservedEmbedLabel {
         /// Label that may not be used.
         label: &'static str,
@@ -132,8 +126,8 @@ pub enum EventError {
     },
     /// A transposed attachment is not a whole number of CESR quadlets.
     ///
-    /// The reference divides its length by four and rounds down, so the trailing bytes fall
-    /// outside the count and corrupt the stream that follows.
+    /// The trailing bytes would fall outside the quadlet count and corrupt the stream that
+    /// follows.
     NonIntegralAttachment {
         /// Bounded copy of the embed label whose attachment is misaligned.
         label: String,

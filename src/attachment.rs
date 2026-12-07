@@ -13,13 +13,9 @@
 //!
 //! Controller signature groups, both seal kinds, seal-source couples/triples, and pipelined
 //! framing are verified against the pinned `signify-ts` reference. Witness indexed-signature
-//! groups and non-transferable receipt couples are verified against the pinned `keripy` reference
-//! instead: the TypeScript paths for both are unreachable — they guard with
-//! `!(verfer.code in NonTransDex)`, and because JavaScript's `in` tests an object's *property
-//! keys* rather than its values, every signature carrying a verifier is rejected — and both write
-//! the controller counter rather than their own. keripy's `messagize` implements both correctly:
-//! the witness group is introduced by the `-B` (`WitnessIdxSigs`) counter, the receipt group by
-//! `-C` (`NonTransReceiptCouples`) followed by verification-key/signature couples, and a
+//! groups and non-transferable receipt couples are verified against the pinned `keripy`
+//! reference: the witness group is introduced by the `-B` (`WitnessIdxSigs`) counter, the receipt
+//! group by `-C` (`NonTransReceiptCouples`) followed by verification-key/signature couples, and a
 //! transferable key in either is refused.
 
 use keri_cesr::CesrError;
@@ -110,10 +106,8 @@ impl SignatureSeal {
 /// signature over the event.
 ///
 /// Encoded inside a `NonTransReceiptCouples` (`-C`) group as the key's qualified form followed by
-/// the signature's. Construction refuses a transferable key — a receipt is a standalone
-/// attestation, so its key must be self-certifying with no rotation history to consult — which is
-/// the reference's `messagize`-time `ValueError` moved to where the invalid value would first
-/// exist.
+/// the signature's. Construction refuses a transferable key: a receipt is a standalone
+/// attestation, so its key must be self-certifying with no rotation history to consult.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReceiptCouple {
     verifier: VerificationKey,
@@ -191,8 +185,7 @@ impl SealSourceCouple {
     ///
     /// The reference's `serializeIssExnAttachment` is this with
     /// [`AttachmentFraming::Pipelined`]; its `serializeACDCAttachment` uses a triple with
-    /// [`AttachmentFraming::Plain`]. Framing is an explicit choice here rather than being baked
-    /// into two differently named functions.
+    /// [`AttachmentFraming::Plain`].
     ///
     /// # Errors
     ///
@@ -439,8 +432,7 @@ impl<'a> SignedMessageBuilder<'a> {
         {
             return Err(AttachmentError::MissingSignatures);
         }
-        // The reference silently drops a seal when there are no controller signatures to bind it
-        // to; a silently missing authorization is refused here instead.
+        // A seal needs controller signatures to bind it to.
         if self.seal.is_some() && self.controller_signatures.is_empty() {
             return Err(AttachmentError::SealWithoutControllerSignatures);
         }
@@ -607,8 +599,7 @@ pub enum AttachmentError {
     },
     /// A seal was set with no controller signatures to bind it to.
     ///
-    /// The reference silently drops the seal in this case; that loses the authorization binding,
-    /// so it is refused here instead.
+    /// Dropping the seal would lose the authorization binding, so it is refused.
     SealWithoutControllerSignatures,
     /// A witness signature carries a transferable verifier.
     TransferableWitnessKey {
@@ -875,8 +866,7 @@ mod tests {
 
     #[test]
     fn a_seal_commits_to_the_sequence_number_it_was_given() -> Result<(), Box<dyn Error>> {
-        // The reference reads this field with `parseInt`, so hexadecimal `a` becomes zero and `10`
-        // becomes ten; a typed sequence number cannot be misread.
+        // A typed sequence number cannot be misread.
         let event = event()?;
         let encode = |value: u128| -> Result<String, Box<dyn Error>> {
             let message = SignedMessageBuilder::new(&event)
@@ -1071,8 +1061,7 @@ mod tests {
 
     #[test]
     fn a_seal_needs_a_controller_group_to_bind() -> Result<(), Box<dyn Error>> {
-        // The reference silently drops the seal here; losing an authorization binding silently is
-        // refused instead.
+        // Losing an authorization binding silently is refused.
         let event = event()?;
         assert!(matches!(
             SignedMessageBuilder::new(&event)
