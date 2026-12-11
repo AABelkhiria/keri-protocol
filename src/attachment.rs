@@ -24,12 +24,13 @@ use keri_cesr::crypto::CryptoError;
 use keri_cesr::crypto::signature::{IndexedSignature, UnindexedSignature};
 use keri_cesr::crypto::verifier::VerificationKey;
 use keri_cesr::sequence::SequenceNumber;
+use keri_cesr::texter::ByteText;
 
 use crate::event::timestamp::Timestamp;
 use crate::prefix::{IdentifierPrefix, PrefixError};
 use crate::said::{Said, SaidError};
 use crate::serialization::SerializedEvent;
-use crate::stream::{FirstSeenReplayCouple, ReceiptQuadruple};
+use crate::stream::{EssrPayload, FirstSeenReplayCouple, ReceiptQuadruple};
 
 use core::fmt;
 use std::error::Error;
@@ -549,6 +550,23 @@ fn datetime_qb64(timestamp: &Timestamp) -> Result<String, AttachmentError> {
 /// Converts a group's element count into counter range.
 fn checked_count(count: usize) -> Result<u32, AttachmentError> {
     u32::try_from(count).map_err(|_| AttachmentError::TooManySignatures { count })
+}
+
+/// Encodes ESSR payloads as one `-Z` group.
+///
+/// # Errors
+///
+/// [`AttachmentError::TooManySignatures`] for too many payloads, [`AttachmentError::Cesr`] for a
+/// payload too large for byte text.
+pub fn essr_payload_group(payloads: &[EssrPayload]) -> Result<Vec<u8>, AttachmentError> {
+    let count =
+        u32::try_from(payloads.len()).map_err(|_| AttachmentError::TooManySignatures { count: payloads.len() })?;
+    let mut bytes = counter_bytes(CounterCode::ESSR_PAYLOADS, count)?;
+    for payload in payloads {
+        let text = ByteText::new(payload.raw()).and_then(|text| text.qb64_bytes());
+        bytes.extend_from_slice(&text.map_err(AttachmentError::cesr)?);
+    }
+    Ok(bytes)
 }
 
 /// Encodes one counter as qualified Base64 bytes.

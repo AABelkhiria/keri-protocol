@@ -24,13 +24,14 @@
 //! | `-H` | transferable last-establishment signature groups | prefix, then a `-A` group |
 //! | `-I` | seal source triples | prefix, sequence number, SAID |
 //! | `-L` | pathed material | an attachment path and the material it addresses, sized in quadlets |
+//! | `-Z` | ESSR payloads | byte text, usually one sealed payload |
 //! | `-V` | attachment group | frames every group above, sized in quadlets |
 //!
-//! Groups a key event log never carries, SAD path signature groups (`-J`, `-K`) and ESSR payloads
-//! (`-Z`), are refused with [`StreamError::UnsupportedGroup`] rather than skipped: dropping a
-//! signature group silently would turn a signed message into an unsigned one. Pathed material
-//! (`-L`) belongs to exchange messages. As in keripy it is opaque at this layer, so a group is
-//! kept whole as a [`PathedMaterial`] and split only when its consumer asks.
+//! SAD path signature groups (`-J`, `-K`) and, as in keripy, the big ESSR group (`-0Z`) are
+//! refused with [`StreamError::UnsupportedGroup`] rather than skipped: dropping a signature group
+//! silently would turn a signed message into an unsigned one. Pathed material (`-L`) belongs to
+//! exchange messages and, as in keripy, stays opaque here: each group is kept whole as a
+//! [`PathedMaterial`].
 //!
 //! # Strictness
 //!
@@ -54,6 +55,7 @@ use keri_cesr::crypto::verifier::VerificationKey;
 use keri_cesr::matter::QualifiedMaterial;
 use keri_cesr::path::SadPath;
 use keri_cesr::sequence::SequenceNumber;
+use keri_cesr::texter::ByteText;
 
 use crate::attachment::{AttachmentError, AttachmentFraming, ReceiptCouple, SealSourceCouple, SealSourceTriple};
 use crate::event::{Timestamp, TimestampError};
@@ -81,6 +83,7 @@ const LAST_ESTABLISHMENT_GROUPS: &str = CounterCode::TRANSFERABLE_LAST_INDEXED_S
 const SEAL_TRIPLES: &str = CounterCode::SEAL_SOURCE_TRIPLES.as_str();
 const PATHED_MATERIAL: &str = CounterCode::PATHED_MATERIAL_QUADLETS.as_str();
 const ATTACHMENT_GROUP: &str = CounterCode::ATTACHED_MATERIAL_QUADLETS.as_str();
+const ESSR_PAYLOADS: &str = CounterCode::ESSR_PAYLOADS.as_str();
 
 /// A transferable endorser's receipt of an event: who signed, from which establishment event, and
 /// the indexed signature itself. One element of a `-D` group.
@@ -281,6 +284,26 @@ impl PathedMaterial {
     }
 }
 
+/// One ESSR payload (`-Z`), usually a sealed box whose digest the exchange message names.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EssrPayload {
+    raw: Vec<u8>,
+}
+
+impl EssrPayload {
+    /// Wraps the payload bytes.
+    #[must_use]
+    pub const fn new(raw: Vec<u8>) -> Self {
+        Self { raw }
+    }
+
+    /// Returns the payload bytes.
+    #[must_use]
+    pub fn raw(&self) -> &[u8] {
+        &self.raw
+    }
+}
+
 /// Every attachment group behind one message, typed, in the order the stream carried them within
 /// each kind.
 ///
@@ -300,6 +323,7 @@ pub struct Attachments {
     seal_source_couples: Vec<SealSourceCouple>,
     seal_source_triples: Vec<SealSourceTriple>,
     pathed_material: Vec<PathedMaterial>,
+    essr_payloads: Vec<EssrPayload>,
 }
 
 impl Attachments {
@@ -466,6 +490,13 @@ impl Attachments {
                     raw: cursor.raw_quadlets(count, "pathed material group")?,
                 });
             }
+            ESSR_PAYLOADS => {
+                for _ in 0..count {
+                    self.essr_payloads.push(EssrPayload {
+                        raw: cursor.byte_text()?.raw().to_vec(),
+                    });
+                }
+            }
             code => {
                 return Err(StreamError::UnsupportedGroup {
                     code: bounded_code(code),
@@ -554,6 +585,12 @@ impl Attachments {
     #[must_use]
     pub fn pathed_material(&self) -> &[PathedMaterial] {
         &self.pathed_material
+    }
+
+    /// Returns the ESSR payloads (`-Z`), in stream order.
+    #[must_use]
+    pub fn essr_payloads(&self) -> &[EssrPayload] {
+        &self.essr_payloads
     }
 }
 
@@ -927,6 +964,15 @@ impl<'a> Cursor<'a> {
         Ok(timestamp)
     }
 
+    fn byte_text(&mut self) -> Result<ByteText, StreamError> {
+        let context = "ESSR payload";
+        let rest = self.rest(context)?;
+        let parsed = ByteText::parse_qb64(rest).map_err(|error| StreamError::from_cesr(error, context, rest.len()))?;
+        let (text, consumed) = parsed.into_parts();
+        self.advance(consumed);
+        Ok(text)
+    }
+
     /// Reads the `-A` group that a transferable signature group must end with.
     fn controller_signature_group(&mut self) -> Result<Vec<IndexedSignature>, StreamError> {
         let rest = self.rest("counter")?;
@@ -1186,7 +1232,7 @@ impl Error for StreamError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::attachment::{SignatureSeal, SignedMessageBuilder};
+    use crate::attachment::{SignatureSeal, SignedMessageBuilder, essr_payload_group};
 
     const EVENT: &str = concat!(
         r#"{"v":"KERI10JSON000125_","t":"icp","d":"EIflL4H4134zYoRM6ls6Q086RLC_BhfNFh5uk-WxvhsL","#,
@@ -1369,6 +1415,25 @@ mod tests {
         assert!(path.is_root());
         assert_eq!(addressed, format!("-AAB{SIGNATURE}").as_bytes());
         assert_eq!(message.attachments().controller_signatures().len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn essr_payloads_parse_back_in_order_and_the_big_group_is_refused() -> Result<(), Box<dyn Error>> {
+        let payloads = vec![EssrPayload::new(b"sealed".to_vec()), EssrPayload::new(Vec::new())];
+        let mut stream = signed(AttachmentFraming::Plain)?;
+        stream.extend_from_slice(&essr_payload_group(&payloads)?);
+        let message = Message::from_bytes(&stream)?;
+        assert_eq!(message.attachments().essr_payloads(), payloads.as_slice());
+        assert_eq!(message.attachments().controller_signatures().len(), 1);
+
+        let mut big = signed(AttachmentFraming::Plain)?;
+        big.extend_from_slice(b"-0ZAAAABBBAAA");
+        assert!(matches!(Message::parse(&big), Err(StreamError::UnsupportedGroup { code }) if code == "-0Z"));
+
+        let mut truncated = signed(AttachmentFraming::Plain)?;
+        truncated.extend_from_slice(b"-ZAC4BAA");
+        assert!(matches!(Message::parse(&truncated), Err(StreamError::Truncated { .. })));
         Ok(())
     }
 
