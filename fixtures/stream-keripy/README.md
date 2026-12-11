@@ -39,7 +39,7 @@ datetime is `2021-01-01T00:00:00.000000+00:00`. Ed25519 signing is deterministic
 needs no seeds beyond these. `material` records the derived values, including the datetime's
 qb64 form and the receipt, reply and query messages keripy built.
 
-`cases` records twelve complete streams. Each was composed with keripy's own primitives and then
+`cases` records thirteen complete streams. Each was composed with keripy's own primitives and then
 fed to keripy's parser, which dispatches what it extracted to its event, receipt, reply and query
 processors; `keripy_dispatch` is that record, with the fake processors capturing every argument.
 Every message also carries `expected`, the groups it was built from, so the Rust test checks both
@@ -56,6 +56,7 @@ that the parser reproduces the construction and that it agrees with keripy's ext
   `reply_with_event_seal_group_and_receipt_couple` (`rpy` with `-F` and `-C`) and
   `query_with_last_establishment_group` (`qry` with `-H`): the supporting messages a watcher or
   witness exchanges, with the signature groups keripy requires on each.
+- `exchange_with_essr_payload_group`: an `exn` with a `-C` couple and an ESSR payload group (`-Z`).
 
 Two keripy rules shaped the cases. A key event (`icp`, `rot`, `ixn` and their delegated forms)
 must carry a `-A` group or keripy's dispatcher refuses it after parsing, so every event case has
@@ -65,15 +66,15 @@ couples as a first-seen record, while `-I` triples and `-L` material are kept fo
 kinds. `keripy_dispatch` therefore proves acceptance for every group and extraction for the ones
 keripy forwards.
 
-`rejected_cases` records eight streams keripy refuses: a stream opening with a counter
-(`ColdStartError`), the big attachment group `-0V` that `msgParsator` does not read
-(`UnexpectedCountCodeError`), a `-B` group where a `-H` group requires `-A`
+`rejected_cases` records nine streams keripy refuses: a stream opening with a counter
+(`ColdStartError`), the big attachment group `-0V` and big ESSR payload group `-0Z` that
+`msgParsator` does not read (`UnexpectedCountCodeError`), a `-B` group where a `-H` group requires `-A`
 (`UnexpectedCountCodeError`), a pipelined frame that ends before its signature and one that holds
 no counter (`SizedGroupError`), and a controller signature cut short, on which keripy's parser
 yields for more bytes rather than failing (recorded as `WaitingForBytes`, the generator's name for
 that state).
 
-Two of the eight are SAD path signature groups exactly as keripy's own `proofize` writes them: one
+Two of the nine are SAD path signature groups exactly as keripy's own `proofize` writes them: one
 path as `-J`, path, signature group, which the parser refuses because it expects another `-J` where
 the signature group starts (`UnexpectedCountCodeError`), and two paths under `-K`, which the parser
 does not read at all (`UnexpectedCountCodeError`). The Rust parser refuses both as an unsupported
