@@ -13,7 +13,7 @@ categories = ["cryptography", "encoding"]
 exclude = [".github/", "tools/", "deny.toml", "rustfmt.toml", "rust-toolchain.toml", ".gitignore"]
 
 [dependencies]
-keri-cesr = { version = "0.1.0", features = ["crypto"] }
+keri-cesr = { version = "0.1.1", features = ["crypto"] }
 serde_json = { version = "1.0.151", default-features = false, features = ["std"] }
 
 [dev-dependencies]
