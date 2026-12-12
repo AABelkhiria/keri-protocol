@@ -50,8 +50,8 @@ const cases = [
   replyCase("one_microsecond_later", "/x", {}, "2021-06-27T21:26:21.233258+00:00"),
 ];
 
-// 2. Which event builders the pinned reference actually exports. This is the evidence behind the
-//    `N/A` decisions for receipt, query, and key-state messages: there is nothing to port.
+// 2. The event builders the pinned reference exports: none for receipt, query or key-state
+//    messages.
 const exportedBuilders = Object.keys(eventing)
   .filter((name) => typeof eventing[name] === "function")
   .sort();

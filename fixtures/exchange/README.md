@@ -20,18 +20,16 @@ node tools/reference-vectors/exchange.mjs --check   # verify determinism
 
 ## Why the pinned unit test is not the parity evidence
 
-`test/app/exchanging.test.ts` asserts two exchange messages, and its inputs are the text `test` as
-the sender, the empty string as the recipient, and `2023-08-30T17:22:54.183Z` as the timestamp.
-None of the three is a value the protocol defines: the reference simply interpolates whatever it
-is given. The Rust builder takes `IdentifierPrefix` values and a validated `Timestamp`, so it
-cannot express any of them, and the identifiers that test asserts are unreachable from valid input.
+`test/app/exchanging.test.ts` asserts two messages built from the text `test` as sender, the
+empty string as recipient and `2023-08-30T17:22:54.183Z` as timestamp. The reference interpolates
+these unchecked; the Rust builder takes `IdentifierPrefix` values and a validated `Timestamp`, so
+it cannot express any of them.
 
-Both of its vectors are therefore recorded verbatim under `upstream_unit_test`, together with the
-identifiers the test asserts, and the Rust test proves that each of the three inputs is refused on
-its own. Byte parity is proven instead by `cases`, which drives the same reference function with
-real prefixes and the reference's own default timestamp format — the 32-character
-`…183000+00:00` shape its `nowUTC` path emits. The transposed attachment group is identical in
-both, differing only in the embed label, which the Rust test asserts directly.
+Both vectors are recorded verbatim under `upstream_unit_test`, with the identifiers the test
+asserts, and the Rust test proves each of the three inputs is refused on its own. Byte parity comes
+from `cases` instead, which drive the same function with real prefixes and the reference's default
+timestamp format (the 32-character `…183000+00:00` shape its `nowUTC` path emits). The transposed
+attachment group is identical in both apart from the embed label, which the Rust test asserts.
 
 ## Contents
 
@@ -57,16 +55,14 @@ transposed attachment stream:
 - `wide_quadlet_count` needs both Base64 digits of the pathed-material count.
 
 Each case also records `reparse`: the reference re-read the exact bytes, re-serialized them
-identically, and agreed on the size and identifier. Because the Rust test asserts its own output is
-byte-identical to `raw` first, that records the reverse direction — the reference accepting what
-Rust produces.
+identically, and agreed on size and identifier. Since the Rust test first asserts its output equals
+`raw`, this shows the reference accepting what Rust produces.
 
 `count_boundary` pins the pathed-material counter's own limit, which both implementations enforce:
 4095 quadlets including the three the attachment path occupies. The accepted case's 16 KiB stream
-is elided — its prefix, length, and SHA-256 are recorded, and its body is a single repeated
-character, so the Rust test reconstructs and checks it without the fixture carrying it. One quadlet
-more and the reference throws `Invalid count=4096 for code=-L.`; Rust returns
-`AttachmentTooLarge`.
+is elided: its prefix, length and SHA-256 are recorded and its body is one repeated character, so
+the Rust test rebuilds it. One quadlet more and the reference throws
+`Invalid count=4096 for code=-L.`; Rust returns `AttachmentTooLarge`.
 
 ## Reference behavior recorded as safe Rust divergences
 
@@ -92,8 +88,7 @@ more and the reference throws `Invalid count=4096 for code=-L.`; Rust returns
 - **An empty label is accepted.** It produces the path `-e-`, an identity step naming no field.
 - **Numeric labels are hoisted.** JavaScript enumerates array-index-like keys first, so an embeds
   block inserted as `2, 1, a` is written `1, 2, a`; a numeric label is also an ordinal rather than
-  a field in an attachment path. Rust refuses numeric labels, consistent with its decision to
-  preserve insertion order.
+  a field in an attachment path. Rust refuses numeric labels, since it preserves insertion order.
 - **A misaligned attachment truncates its count.** The count is `Math.floor(length / 4)`, so a
   three-byte attachment produces a nineteen-character group whose counter covers twelve — the tail
   falls outside the group a parser reads and corrupts whatever follows it. Rust returns

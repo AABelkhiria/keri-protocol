@@ -35,10 +35,7 @@ fn kind_strategy() -> impl Strategy<Value = &'static str> {
     prop_oneof![Just("icp"), Just("dip"), Just("vcp")]
 }
 
-/// Builds inception data that every derivation can consume.
-///
-/// The event kind and key are chosen to satisfy the derivation under test, so any failure is a
-/// real defect rather than an intentionally rejected input.
+/// Builds inception data valid for the derivation under test.
 fn build_inception(
     derivation: PrefixDerivation,
     kind: &str,
@@ -104,8 +101,7 @@ fn complete(sad: &Sad, prefix: &IdentifierPrefix) -> Result<Sad, TestCaseError> 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(192))]
 
-    /// Deriving, completing, and verifying must always agree, or a peer could not check what we
-    /// produced.
+    /// Deriving, completing, and verifying always agree.
     #[test]
     fn deriving_then_verifying_always_succeeds(
         derivation in derivation_strategy(),
@@ -123,9 +119,8 @@ proptest! {
         prefix_value(prefix.verify(&completed, PrefixVerification::DerivationOnly))?;
     }
 
-    /// Derivation depends only on the data, and completing the event does not change it. This is
-    /// the placeholder-width invariant: the prefix is exactly as wide as the placeholder it
-    /// replaces, so substituting it cannot alter a single byte count.
+    /// Derivation depends only on the data, and completing the event does not change it: the
+    /// prefix is exactly as wide as its placeholder.
     #[test]
     fn derivation_is_deterministic_and_survives_completion(
         derivation in derivation_strategy(),
@@ -140,8 +135,7 @@ proptest! {
         let completed = complete(&sad, &prefix)?;
         prop_assert_eq!(prefix_value(IdentifierPrefix::derive(&completed, derivation))?, prefix.clone());
 
-        // The declared size of the finished event equals the one derivation computed over
-        // placeholders, so the bytes a peer hashes are the bytes we hashed.
+        // The finished event's declared size equals the one computed over placeholders.
         if prefix.is_digestive() {
             let dummy: String = core::iter::repeat_n(DUMMY_CHARACTER, prefix_value(prefix.qb64())?.len()).collect();
             let mut dummied = with_field(&sad, "i", SadValue::text(dummy.clone()))?;
@@ -163,8 +157,8 @@ proptest! {
         let prefix = prefix_value(IdentifierPrefix::derive(&sad, PrefixDerivation::Blake3_256))?;
         let completed = complete(&sad, &prefix)?;
 
-        // Changing the sequence number, the key, or an arbitrary payload field all break it. The
-        // identifier and SAID fields are excluded because derivation replaces them anyway.
+        // Changing the sequence number, key, or a payload field breaks it; identifier and SAID
+        // fields are replaced by derivation.
         for (label, value) in [
             ("s", SadValue::text(tampered.clone())),
             ("kt", SadValue::text(tampered.clone())),
@@ -220,8 +214,7 @@ proptest! {
         }
     }
 
-    /// A non-transferable identifier can never rotate, so its inception event may promise nothing
-    /// that would require rotation.
+    /// A non-transferable inception may promise nothing that would require rotation.
     #[test]
     fn non_transferable_derivation_rejects_any_rotatable_content(
         kind in kind_strategy(),
@@ -268,8 +261,7 @@ proptest! {
         prop_assert_eq!(prefix.code(), derivation.code());
     }
 
-    /// Hostile qualified text is either rejected or reproduces itself exactly; it is never
-    /// silently repaired.
+    /// Hostile text is rejected or reproduces itself exactly; never repaired.
     #[test]
     fn hostile_qualified_text_is_rejected_or_canonical(text in "[-_A-Za-z0-9#*]{0,60}") {
         if let Ok(prefix) = IdentifierPrefix::from_qb64(&text) {
@@ -277,8 +269,7 @@ proptest! {
         }
     }
 
-    /// An event that does not claim the prefix is rejected by the default policy, whatever else it
-    /// claims.
+    /// An event not claiming the prefix is rejected by the default policy.
     #[test]
     fn strict_verification_requires_the_event_to_claim_the_prefix(
         derivation in derivation_strategy(),
@@ -290,8 +281,7 @@ proptest! {
         let prefix = prefix_value(IdentifierPrefix::derive(&sad, derivation))?;
         let mislabeled = with_field(&sad, "i", SadValue::text(claimed))?;
 
-        // The derivation still succeeds, because it replaces or ignores the identifier field --
-        // which is exactly why checking the field separately matters.
+        // Derivation ignores the identifier field, so it still succeeds.
         prefix_value(prefix.verify(&mislabeled, PrefixVerification::DerivationOnly))?;
         prop_assert!(matches!(
             prefix.verify(&mislabeled, PrefixVerification::Strict),

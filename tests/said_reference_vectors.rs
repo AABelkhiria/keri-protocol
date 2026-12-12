@@ -109,10 +109,7 @@ fn decode_hex(input: &str) -> Result<Vec<u8>, Box<dyn Error>> {
         .collect()
 }
 
-/// Rebuilds `sad` with one field's value replaced, preserving the original field order.
-///
-/// The crate keeps in-place replacement internal, so tests reconstruct through the public
-/// insertion API rather than widening that surface.
+/// Rebuilds `sad` with one field's value replaced, preserving field order.
 fn with_field(sad: &Sad, label: &str, value: &SadValue) -> Result<Sad, Box<dyn Error>> {
     let mut rebuilt = Sad::new();
     for (existing, existing_value) in sad.entries() {
@@ -160,8 +157,8 @@ fn every_reference_identifier_derives_exactly() -> Result<(), Box<dyn Error>> {
     for case in &fixture.cases {
         assert_eq!(case.said_code, "E", "case {}", case.name);
 
-        // The placeholder is exactly as wide as the identifier that replaces it, which is what
-        // keeps the version-string size correct for the finished message.
+        // The placeholder is exactly as wide as the identifier, keeping the version-string size
+        // right.
         assert_eq!(case.placeholder_width, case.said.len(), "case {}", case.name);
         assert!(
             case.placeholder.chars().all(|character| character == DUMMY_CHARACTER),
@@ -205,9 +202,8 @@ fn every_reference_identifier_derives_exactly() -> Result<(), Box<dyn Error>> {
 fn the_hashed_preimage_matches_byte_for_byte() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
     for case in &fixture.cases {
-        // Rebuild the placeholder-bearing intermediate exactly as derivation does, then confirm it
-        // equals the bytes the reference hashed. This isolates the placeholder-and-size step from
-        // the digest itself, so a mismatch points at serialization rather than at BLAKE3.
+        // The placeholder intermediate equals the bytes the reference hashed, isolating
+        // serialization from BLAKE3.
         let sad = Sad::from_json_bytes(case.input_sad_json.as_bytes())?;
         let placeholder: String = core::iter::repeat_n(DUMMY_CHARACTER, case.placeholder_width).collect();
         let dummied = with_field(&sad, &case.label, &SadValue::text(placeholder))?;
@@ -273,8 +269,7 @@ fn reference_rejections_map_to_stable_rust_error_categories() -> Result<(), Box<
             }
             "unsupported_digest_code" => {
                 assert_eq!(case.rust_error_category, "UnrepresentableInRust");
-                // `DigestAlgorithm` names only the algorithm the pinned reference implements, so
-                // an unsupported digest code cannot be requested at all.
+                // Unrepresentable: `DigestAlgorithm` names only the supported algorithm.
                 assert!(case.reference_error_message.contains("Unsupported digest code"));
             }
             other => return Err(format!("unmapped rejected case {other}").into()),
@@ -340,8 +335,7 @@ fn reference_quirks_are_pinned_and_safely_diverged() -> Result<(), Box<dyn Error
     assert_eq!(constructor.reference_error_category, "ReferenceError");
     assert!(constructor.reference_error_message.contains("Super constructor"));
     assert_eq!(constructor.rust_error_category, "UnreachableInRust");
-    // Rust reaches the same goal without a constructor overload: parse the claimed identifier and
-    // verify against it.
+    // Rust parses the claimed identifier and verifies against it.
     let completed = Sad::from_json_bytes(case.completed_sad_json.as_bytes())?;
     let claimed = completed
         .get_text(&case.label)

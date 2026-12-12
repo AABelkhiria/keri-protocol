@@ -1,16 +1,16 @@
 """Generates and checks best-available-data acceptance vectors from the pinned keripy.
 
-signify-ts never decides whether a reply replaces an older one; KERIA does. ``src/event/reply/
-acceptance.rs`` is therefore verified against keripy's ``Revery.acceptReply``, run unmodified over
-a real, temporary keripy database holding real identifiers. Only ``escrowReply`` is intercepted, to
-record that keripy escrowed instead of storing. keripy is pinned in ``pyproject.toml`` and
-``uv.lock`` beside this file; run from the repository root:
+signify-ts never decides whether a reply replaces an older one (KERIA does), so
+``src/event/reply/acceptance.rs`` is verified against keripy's ``Revery.acceptReply``, run
+unmodified over a temporary keripy database. Only ``escrowReply`` is intercepted, to record an
+escrow. keripy is pinned in ``pyproject.toml`` and ``uv.lock`` beside this file; run from the
+repository root:
 
     uv sync --locked --project tools/reference-vectors
     DYLD_LIBRARY_PATH=/opt/homebrew/lib uv run --project tools/reference-vectors \\
         python tools/reference-vectors/acceptance_keripy.py --write   # or --check
 
-``DYLD_LIBRARY_PATH`` is only needed where pysodium cannot find libsodium on its own.
+``DYLD_LIBRARY_PATH`` is only needed if pysodium cannot find libsodium.
 """
 
 import json

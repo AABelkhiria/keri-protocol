@@ -1,14 +1,7 @@
 //! Self-addressing identifiers (SAIDs).
 //!
-//! A SAID is a digest a message carries *about itself*. Because the digest field cannot contain
-//! its own digest, derivation replaces that field with a placeholder of exactly the same width —
-//! the reference's `#` dummy — sizes the version string with the placeholder in place, serializes,
-//! and hashes the result. Substituting the real SAID afterwards cannot change any byte count, so
-//! the message the recipient hashes is byte-identical to the one the issuer hashed.
-//!
-//! This module ports `src/keri/core/saider.ts`. Verification requires the SAD's own identifier
-//! field to match unless the caller explicitly asks for [`SaidVerification::digest_only`], and
-//! derivation requires the labelled field to already exist.
+//! Derivation fills the SAID field with `#` of the final width, sizes the version string, then
+//! hashes, so substituting the real SAID changes no byte count. Mirrors signify-ts `saider.ts`.
 
 use core::fmt;
 use std::error::Error;
@@ -22,13 +15,13 @@ use keri_cesr::crypto::{
 
 use crate::serialization::{Sad, SadError, SadValue, SerializationError, SerializedEvent, VERSION_LABEL};
 
-/// Field label carrying a SAID unless a caller names another; the reference's `Ids.d`.
+/// Default SAID field label (`Ids.d`).
 pub const DEFAULT_SAID_LABEL: &str = "d";
 
-/// Placeholder character used to pad the identifier field during derivation.
+/// Placeholder character padding the identifier field during derivation.
 pub const DUMMY_CHARACTER: char = '#';
 
-/// One self-addressing identifier: a digest computed over a message that carries it.
+/// A self-addressing identifier: a digest over the message that carries it.
 ///
 /// ```
 /// use keri_protocol::{
@@ -61,10 +54,7 @@ pub struct Said {
     digest: Digest,
 }
 
-/// A SAID together with the data that carries it.
-///
-/// The data has its identifier field filled in and, when it has a version string, that string
-/// sized. It is therefore ready to serialize with
+/// A SAID with its completed data, ready for
 /// [`SerializedEvent::from_sad`](crate::serialization::SerializedEvent::from_sad).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SaidComputation {
@@ -92,10 +82,9 @@ impl SaidComputation {
     }
 }
 
-/// Which commitments [`Said::verify`] checks in addition to the digest itself.
+/// Which commitments [`Said::verify`] checks beyond the digest.
 ///
-/// The digest is always recomputed and compared. The remaining checks exist because a digest match
-/// alone does not prove the message *claims* the identifier being verified.
+/// A digest match alone does not prove the message claims the identifier.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SaidVerification {
     require_label_match: bool,
@@ -103,9 +92,7 @@ pub struct SaidVerification {
 }
 
 impl SaidVerification {
-    /// Requires the identifier field and, when present, the version string to match.
-    ///
-    /// This is the default and the recommended policy for anything received from a peer.
+    /// Requires the identifier field and any version string to match; use for peer data.
     #[must_use]
     pub const fn strict() -> Self {
         Self {
@@ -123,10 +110,7 @@ impl SaidVerification {
         }
     }
 
-    /// Compares only the recomputed digest, ignoring what the data claims about itself.
-    ///
-    /// This accepts a message whose identifier field is empty or holds an unrelated SAID. Prefer
-    /// [`Self::strict`] unless the caller has already established the field's value by other means.
+    /// Compares only the digest; accepts an empty or unrelated identifier field.
     #[must_use]
     pub const fn digest_only() -> Self {
         Self {
@@ -143,15 +127,12 @@ impl Default for SaidVerification {
 }
 
 impl Said {
-    /// Computes the identifier for `sad` and returns it with the completed data.
-    ///
-    /// This is the reference's `saidify`.
+    /// Computes the identifier for `sad` and returns it with the completed data (`saidify`).
     ///
     /// # Errors
     ///
-    /// Returns [`SaidError::MissingLabelField`] when `label` is absent, and layered
-    /// [`SaidError::Sad`], [`SaidError::Serialization`], or [`SaidError::Crypto`] failures for
-    /// invalid data, an invalid version string, or unencodable material.
+    /// [`SaidError::MissingLabelField`] if `label` is absent; [`SaidError::Sad`],
+    /// [`SaidError::Serialization`] or [`SaidError::Crypto`] otherwise.
     pub fn compute(sad: &Sad, algorithm: DigestAlgorithm, label: &str) -> Result<SaidComputation, SaidError> {
         let derived = Self::derive(sad, algorithm, label)?;
         let identifier = Self { digest: derived.digest };
@@ -172,10 +153,8 @@ impl Said {
     ///
     /// # Errors
     ///
-    /// Returns [`SaidError::DigestMismatch`] when the recomputed digest differs,
-    /// [`SaidError::LabelFieldMismatch`] when the policy requires the data to claim this
-    /// identifier and it does not, [`SaidError::VersionStringMismatch`] when a required version
-    /// string differs, and the derivation failures listed on [`Self::compute`].
+    /// [`SaidError::DigestMismatch`], [`SaidError::LabelFieldMismatch`] or
+    /// [`SaidError::VersionStringMismatch`] per `policy`; else as [`Self::compute`].
     pub fn verify(&self, sad: &Sad, label: &str, policy: SaidVerification) -> Result<(), SaidError> {
         let derived = Self::derive(sad, self.algorithm(), label)?;
         if derived.digest != self.digest {
@@ -198,7 +177,7 @@ impl Said {
         Ok(())
     }
 
-    /// Performs the placeholder-and-size derivation shared by computation and verification.
+    /// Placeholder-and-size derivation shared by compute and verify.
     fn derive(sad: &Sad, algorithm: DigestAlgorithm, label: &str) -> Result<Derived, SaidError> {
         let width = Self::placeholder_width(algorithm)?;
         let mut dummied = sad.clone();
@@ -208,9 +187,7 @@ impl Said {
                 label: label.to_owned(),
             })?;
 
-        // A message with a version string must be sized with the placeholder in place. Because the
-        // placeholder is exactly as wide as the identifier that replaces it, the size stays correct
-        // for the finished message.
+        // Size with the placeholder in place; it is as wide as the final identifier.
         let (serialization, sad) = if dummied.contains(VERSION_LABEL) {
             let event = SerializedEvent::from_sad(dummied).map_err(|source| SaidError::Serialization {
                 source: Box::new(source),
@@ -230,7 +207,7 @@ impl Said {
         })
     }
 
-    /// Returns how many placeholder characters stand in for an identifier of this algorithm.
+    /// Encoded identifier width for `algorithm`.
     fn placeholder_width(algorithm: DigestAlgorithm) -> Result<usize, SaidError> {
         let code = algorithm.code();
         code.size()
@@ -260,7 +237,7 @@ impl Said {
     ///
     /// # Errors
     ///
-    /// Returns a layered [`SaidError::Crypto`] if the shared code table is internally inconsistent.
+    /// [`SaidError::Crypto`] if the code table is inconsistent.
     pub fn qb64(&self) -> Result<String, SaidError> {
         self.digest.qb64().map_err(|source| SaidError::Crypto {
             source: Box::new(source),
@@ -271,7 +248,7 @@ impl Said {
     ///
     /// # Errors
     ///
-    /// Returns a layered [`SaidError::Crypto`] for malformed, non-digest, or trailing material.
+    /// [`SaidError::Crypto`] for malformed, non-digest, or trailing material.
     pub fn from_qb64(input: &str) -> Result<Self, SaidError> {
         Digest::from_qb64(input)
             .map(|digest| Self { digest })
@@ -317,7 +294,7 @@ impl fmt::Display for Said {
     }
 }
 
-/// One derivation result: the digest and the placeholder-bearing, version-sized data.
+/// Digest plus the placeholder-bearing, version-sized data.
 struct Derived {
     digest: Digest,
     sad: Sad,
@@ -397,7 +374,7 @@ impl Error for SaidError {
 mod tests {
     use super::*;
 
-    /// The exact `rep` message asserted by the pinned `test/core/saider.test.ts`.
+    /// SAID of the `rep` message in signify-ts `saider.test.ts`.
     const REFERENCE_SAID: &str = "ELzewBpZHSENRP-sL_G_2Ji4YDdNkns9AzFzufleJqdw";
 
     fn reference_sad() -> Result<Sad, SadError> {
@@ -434,8 +411,7 @@ mod tests {
         let computed = Said::compute(&reference_sad()?, DigestAlgorithm::Blake3_256, DEFAULT_SAID_LABEL)?;
         let (_, sad) = computed.into_parts();
         let event = SerializedEvent::from_sad(sad)?;
-        // Substituting the identifier for the placeholder cannot change the byte count, so the
-        // size derived during placeholder hashing is still correct.
+        // The size derived with the placeholder still holds.
         assert_eq!(event.size(), 0x124);
         assert_eq!(event.sad().get_text("v"), Some("KERI10JSON000124_"));
         Ok(())
@@ -463,8 +439,7 @@ mod tests {
         let said = *computed.said();
         said.verify(computed.sad(), DEFAULT_SAID_LABEL, SaidVerification::strict())?;
 
-        // The original data has an empty `d`. The digest still matches, because derivation
-        // replaces that field either way, so it is rejected unless the caller opts out explicitly.
+        // An empty `d` still matches the digest, so only strict verification rejects it.
         let original = reference_sad()?;
         assert!(matches!(
             said.verify(&original, DEFAULT_SAID_LABEL, SaidVerification::strict()),
@@ -472,7 +447,7 @@ mod tests {
         ));
         said.verify(&original, DEFAULT_SAID_LABEL, SaidVerification::digest_only())?;
 
-        // An unrelated identifier in the field is likewise accepted only by the permissive policy.
+        // Likewise for an unrelated identifier.
         let mut wrong = reference_sad()?;
         wrong.replace_existing("d", SadValue::text("EBabiu_JCkE0GbiglDXNB5C4NQq-hiGgxhHKXBxkiojg"))?;
         assert!(matches!(

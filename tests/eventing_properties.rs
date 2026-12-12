@@ -79,10 +79,8 @@ fn check_self_consistent(event: &KeyEvent) -> Result<(), TestCaseError> {
     prop_assert_eq!(event.sad().get_text("d"), Some(said.as_str()));
     prop_assert_eq!(event.sad().get_text("t"), Some(event.kind().as_str()));
 
-    // How the SAID is checked depends on how the identifier was derived. A self-addressing
-    // identifier's digest is taken over an event with *both* the identifier and SAID fields
-    // replaced by placeholders, so recomputing it as an ordinary SAID -- which replaces only the
-    // SAID field -- lands on a different digest. The prefix derivation is the correct check.
+    // A self-addressing identifier's digest dummies both identifier and SAID fields, so it is
+    // checked through the prefix derivation, not as an ordinary SAID.
     if event.identifier().is_digestive() && event.kind().as_str() == "icp" {
         fail(event.identifier().verify(event.sad(), PrefixVerification::Strict))?;
         prop_assert_eq!(event.sad().get_text("i"), event.sad().get_text("d"));
@@ -99,8 +97,7 @@ fn check_self_consistent(event: &KeyEvent) -> Result<(), TestCaseError> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
-    /// Any inception the builder accepts produces a self-consistent event whose identifier the
-    /// prefix derivation independently confirms.
+    /// Accepted inceptions are self-consistent and their identifier verifies.
     #[test]
     fn inception_events_are_self_consistent(
         key_count in 1_usize..=4,
@@ -132,8 +129,7 @@ proptest! {
         }
     }
 
-    /// The default thresholds are the majorities the reference computes, and they are always
-    /// satisfiable by the material the event actually lists.
+    /// Default thresholds are the reference majorities and always satisfiable.
     #[test]
     fn default_thresholds_are_satisfiable_majorities(
         key_count in 1_usize..=4,
@@ -155,8 +151,7 @@ proptest! {
         prop_assert!(next.size() <= fail(u128::try_from(digest_count))?);
     }
 
-    /// The threshold encoding changes the bytes -- and therefore the identifier -- without changing
-    /// which fields the event carries.
+    /// Threshold encoding changes the bytes and identifier but not the fields.
     #[test]
     fn threshold_encoding_changes_bytes_but_not_structure(
         key_count in 1_usize..=4,
@@ -258,8 +253,7 @@ proptest! {
         }
     }
 
-    /// An identifier's log chains: each event names the previous one, and no two events in the
-    /// chain share a SAID.
+    /// Each event names its predecessor, and no two share a SAID.
     #[test]
     fn a_key_event_log_chains(
         key_count in 1_usize..=3,
@@ -351,8 +345,7 @@ proptest! {
     /// A peer can recompute every identifier and SAID from the event's own bytes.
     #[test]
     fn a_peer_can_recompute_every_identifier(key_count in 1_usize..=3, digest_count in 0_usize..=3) {
-        // A self-addressing inception is checked through the prefix derivation, which dummies both
-        // the identifier and the SAID field.
+        // A self-addressing inception is checked through the prefix derivation.
         let inception = fail(
             InceptionBuilder::new(keys(key_count)?)
                 .next_key_digests(digests(digest_count)?)

@@ -588,8 +588,7 @@ fn reference_rejections_map_to_stable_rust_error_categories() -> Result<(), Box<
                     .ok_or("accepted sequence number zero for a rotation")?,
             ),
             "rotation_non_rotation_ilk" => {
-                // `RotationKind` names only `rot` and `drt`, so an inception ilk cannot be asked
-                // for at all; the reference validates it at run time.
+                // Unrepresentable: `RotationKind` names only `rot` and `drt`.
                 assert!(case.reference_error_message.contains("Invalid ilk"));
                 case.rust_error_category.as_str()
             }

@@ -12,14 +12,13 @@
 
 ## Why keripy
 
-The pinned signify-ts reference never parses a KERI stream: KERIA does that on its behalf, so it
-has no equivalent of `Parser`. keripy is the canonical implementation and the one KERIA is built
-on, so its parser is the reference for `src/stream.rs`.
+The pinned signify-ts reference never parses a KERI stream (KERIA does), so keripy's parser is
+the reference for `src/stream.rs`.
 
 ## Generation
 
-keripy is pinned by commit in `tools/reference-vectors/pyproject.toml` and locked, with hashes, in
-`uv.lock` beside it; `uv` installs it and a matching Python. From the repository root:
+keripy is pinned in `tools/reference-vectors/pyproject.toml` and locked in `uv.lock` beside it.
+From the repository root:
 
 ```bash
 uv sync --locked --project tools/reference-vectors
@@ -27,8 +26,7 @@ uv run --project tools/reference-vectors python tools/reference-vectors/stream_k
 uv run --project tools/reference-vectors python tools/reference-vectors/stream_keripy.py --check   # verify determinism
 ```
 
-Set `DYLD_LIBRARY_PATH=/opt/homebrew/lib` (or your libsodium location) if pysodium cannot find
-libsodium on its own.
+If pysodium cannot find libsodium, set `DYLD_LIBRARY_PATH=/opt/homebrew/lib` or your equivalent.
 
 ## Contents
 
@@ -68,11 +66,11 @@ keripy forwards.
 
 `rejected_cases` records nine streams keripy refuses: a stream opening with a counter
 (`ColdStartError`), the big attachment group `-0V` and big ESSR payload group `-0Z` that
-`msgParsator` does not read (`UnexpectedCountCodeError`), a `-B` group where a `-H` group requires `-A`
-(`UnexpectedCountCodeError`), a pipelined frame that ends before its signature and one that holds
-no counter (`SizedGroupError`), and a controller signature cut short, on which keripy's parser
-yields for more bytes rather than failing (recorded as `WaitingForBytes`, the generator's name for
-that state).
+`msgParsator` does not read (`UnexpectedCountCodeError`), a `-B` group where a `-H` group
+requires `-A` (`UnexpectedCountCodeError`), a pipelined frame that ends before its signature and
+one that holds no counter (`SizedGroupError`), and a controller signature cut short, on which
+keripy's parser yields for more bytes (recorded as `WaitingForBytes`, the generator's name for that
+state).
 
 Two of the nine are SAD path signature groups exactly as keripy's own `proofize` writes them: one
 path as `-J`, path, signature group, which the parser refuses because it expects another `-J` where

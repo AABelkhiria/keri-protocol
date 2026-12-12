@@ -1,4 +1,4 @@
-"""The keripy commit and version the generator runs against, read from the pinned dependency in uv.lock."""
+"""The keripy commit and version pinned in uv.lock."""
 
 import pathlib
 import re

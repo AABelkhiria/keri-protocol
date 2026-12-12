@@ -7,8 +7,8 @@ use keri_protocol::serialization::{Sad, SerializedEvent};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    // Anything the generic parser accepts is either a query the reader reads whole, with a SAID
-    // that verifies, or refused; a query it reads must rebuild to the same bytes.
+    // A parsed message is either read whole as a query with a verifying SAID or refused; a read
+    // query rebuilds to the same bytes.
     if let Ok(event) = SerializedEvent::parse(data) {
         let raw = event.raw().to_vec();
         if let Ok(query) = QueryMessage::from_serialized(event) {

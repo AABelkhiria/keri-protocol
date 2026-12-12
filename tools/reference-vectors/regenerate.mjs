@@ -1,6 +1,5 @@
-// Runs every fixture generator against the pinned references; with --check, fails if any fixture changed.
-// The Node generators run against the signify-ts pinned in package.json; the Python one runs through
-// `uv run` against the keripy pinned in pyproject.toml.
+// Runs every fixture generator; with --check, fails if any fixture changed. Python generators run
+// through `uv run`.
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -12,8 +11,8 @@ const generators = readdirSync(here)
   .filter((name) => /\.(mjs|py)$/.test(name) && !skipped.has(name))
   .sort();
 
-// pysodium finds libsodium through the dynamic loader. On macOS the shell npm runs scripts through
-// drops DYLD_* variables, so the Homebrew library directories are offered as a fallback here.
+// pysodium loads libsodium dynamically, and the shell npm uses on macOS drops DYLD_* variables, so
+// fall back to the Homebrew library directories.
 const pythonEnv = { ...process.env };
 if (process.platform === "darwin") {
   const fallback = [process.env.DYLD_FALLBACK_LIBRARY_PATH, "/opt/homebrew/lib", "/usr/local/lib"];

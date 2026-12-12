@@ -1,18 +1,15 @@
 """Generates and checks reply-route vectors from the pinned keripy.
 
-signify-ts builds replies but never reads one: KERIA routes them. ``src/event/reply/route.rs`` is
-therefore verified against keripy's own path for an incoming reply: ``Revery.processReply`` checks
-the SAID, the ``Router`` matches the route against the templates ``Kevery.registerReplyRoutes``
-registers, and the matching ``Kevery.processReply…`` handler checks the attributes. Those three
-run unmodified; only the storage they write to and best-available-data acceptance, which this
-module does not port, are replaced by recorders. keripy is pinned in ``pyproject.toml`` and
-``uv.lock`` beside this file; run from the repository root:
+signify-ts never reads a reply (KERIA routes them), so ``src/event/reply/route.rs`` is verified
+against keripy's ``Revery.processReply``, ``Router`` and ``Kevery.processReply…`` handlers, run
+unmodified. Only their storage and best-available-data acceptance are replaced by recorders. keripy
+is pinned in ``pyproject.toml`` and ``uv.lock`` beside this file; run from the repository root:
 
     uv sync --locked --project tools/reference-vectors
     DYLD_LIBRARY_PATH=/opt/homebrew/lib uv run --project tools/reference-vectors \\
         python tools/reference-vectors/reply_route_keripy.py --write   # or --check
 
-``DYLD_LIBRARY_PATH`` is only needed where pysodium cannot find libsodium on its own.
+``DYLD_LIBRARY_PATH`` is only needed if pysodium cannot find libsodium.
 """
 
 import json

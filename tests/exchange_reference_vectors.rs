@@ -324,9 +324,7 @@ fn the_upstream_unit_test_vectors_are_pinned_and_their_inputs_refused() -> Resul
     assert!(IdentifierPrefix::from_qb64(&unit.recipient).is_err());
     assert!(Timestamp::parse(&unit.timestamp).is_err());
 
-    // The same message shape, with real identifiers and the reference's own stamp format, is
-    // proven byte for byte by the recorded cases; the transposition is identical apart from the
-    // embed label.
+    // The recorded cases prove this shape byte for byte with real identifiers.
     let bare = fixture
         .cases
         .iter()
@@ -366,8 +364,7 @@ fn the_pathed_counter_bound_matches_the_reference() -> Result<(), Box<dyn Error>
     .embeds(vec![widest])
     .build()?;
 
-    // The fixture elides the 16 KiB body; its prefix, length, and digest are recorded instead, and
-    // the body is a single repeated character, so the bytes are pinned without storing them.
+    // The fixture records the 16 KiB body's prefix, length, and digest instead of the body.
     let attachments = core::str::from_utf8(message.attachments())?;
     assert_eq!(attachments.len(), boundary.max_accepted.attachments_length);
     assert!(attachments.starts_with(&boundary.max_accepted.attachments_prefix));
@@ -454,8 +451,7 @@ fn reference_quirks_are_pinned_and_safely_diverged() -> Result<(), Box<dyn Error
     Ok(())
 }
 
-/// The embed-label and attachment defects, which are where the reference's transposition can
-/// reshape or corrupt the CESR stream a recipient parses.
+/// Reference embed-label and attachment defects that can corrupt the transposed CESR stream.
 #[test]
 fn reference_embed_quirks_are_pinned_and_safely_diverged() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;

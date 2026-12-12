@@ -6,8 +6,8 @@ use keri_protocol::serialization::SerializedEvent;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    // Anything the generic parser accepts is either a receipt the reader reads whole, or refused;
-    // a receipt it reads must rebuild to the same bytes from what it read.
+    // A parsed message is either read whole as a receipt or refused; a read receipt rebuilds to
+    // the same bytes.
     if let Ok(event) = SerializedEvent::parse(data) {
         let raw = event.raw().to_vec();
         if let Ok(receipt) = ReceiptMessage::from_serialized(event) {

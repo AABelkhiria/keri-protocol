@@ -1,40 +1,29 @@
 //! Self-addressing data (SAD) values and their deterministic JSON codec.
 //!
-//! KERI computes SAIDs, prefixes, and event sizes over exact serialized bytes, so this module owns
-//! an ordered value model and an explicit encoder rather than delegating to a general-purpose JSON
-//! library whose field order and escaping are incidental. [`Sad`] preserves insertion order, and
-//! [`Sad::to_json_bytes`] reproduces the pinned reference's `JSON.stringify` output byte for byte
-//! for every value this module accepts.
-//!
-//! The accepted value space is deliberately narrower than RFC 8259 so that byte parity is provable
-//! rather than hoped for; see [`SadValue::Integer`] and the module's error variants.
+//! SAIDs and sizes are computed over exact bytes, so this is an own encoder rather than a general
+//! JSON library: [`Sad`] keeps insertion order and [`Sad::to_json_bytes`] matches the reference's
+//! `JSON.stringify` byte for byte. The value space is narrower than RFC 8259 to make that parity
+//! provable; see [`SadValue::Integer`].
 
 use core::fmt;
 use std::error::Error;
 
-/// Largest serialized SAD accepted by the parser, matching the protocol's own size ceiling.
-///
-/// A CESR version string encodes its size in six hexadecimal digits, so no conforming KERI or ACDC
-/// message can exceed this bound.
+/// Largest serialized SAD accepted; a version string's six hex size digits cap every message.
 pub const MAX_SERIALIZED_BYTES: usize = 0x00ff_ffff;
 
 /// Maximum array/object nesting accepted by the parser.
 pub const MAX_NESTING_DEPTH: usize = 64;
 
-/// Largest integer both this module and the reference represent exactly.
-///
-/// JavaScript numbers are IEEE-754 doubles, which cannot hold integers of greater magnitude
-/// exactly. Rejecting them keeps every accepted value byte-identical across languages.
+/// Largest integer a JavaScript (IEEE-754 double) number holds exactly.
 pub const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
-/// Smallest integer both this module and the reference represent exactly.
+/// Smallest integer a JavaScript number holds exactly.
 pub const MIN_SAFE_INTEGER: i64 = -MAX_SAFE_INTEGER;
 
 /// One value inside self-addressing data.
 ///
-/// This is intentionally not a general JSON value: floating-point and out-of-safe-range numbers
-/// are unrepresentable because they cannot round-trip across languages without changing bytes,
-/// and a changed byte changes a SAID.
+/// Floats and out-of-safe-range integers are unrepresentable: they cannot round-trip across
+/// languages byte for byte, and a changed byte changes a SAID.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum SadValue {
@@ -42,7 +31,7 @@ pub enum SadValue {
     Null,
     /// JSON `true` or `false`.
     Bool(bool),
-    /// An exact integer within the safe range, serialized without a fraction or exponent.
+    /// An integer within the safe range.
     Integer(i64),
     /// A UTF-8 string.
     Text(String),
@@ -62,7 +51,7 @@ impl SadValue {
     ///
     /// # Errors
     ///
-    /// Returns [`SadError::IntegerOutOfRange`] outside the reference-representable safe range.
+    /// [`SadError::IntegerOutOfRange`] outside [`MIN_SAFE_INTEGER`]..=[`MAX_SAFE_INTEGER`].
     pub fn integer(value: i64) -> Result<Self, SadError> {
         if (MIN_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&value) {
             Ok(Self::Integer(value))
@@ -154,8 +143,7 @@ impl Sad {
     ///
     /// # Errors
     ///
-    /// Returns [`SadError::DuplicateField`] when the label is already present: silently keeping
-    /// either value would change bytes.
+    /// [`SadError::DuplicateField`] if the label is already present.
     pub fn insert(&mut self, label: impl Into<String>, value: impl Into<SadValue>) -> Result<(), SadError> {
         let label = label.into();
         if self.contains(&label) {
@@ -209,9 +197,7 @@ impl Sad {
         self.entries.is_empty()
     }
 
-    /// Replaces an existing field's value in place, keeping its position.
-    ///
-    /// Used to write a computed version string back into a SAD without disturbing field order.
+    /// Replaces an existing field's value, keeping its position.
     pub(crate) fn replace_existing(&mut self, label: &str, value: SadValue) -> Result<(), SadError> {
         let slot = self
             .entries
@@ -225,12 +211,11 @@ impl Sad {
         Ok(())
     }
 
-    /// Serializes to canonical JSON bytes matching the pinned reference's `JSON.stringify`.
+    /// Serializes to canonical JSON, matching the reference's `JSON.stringify`.
     ///
     /// # Errors
     ///
-    /// Returns [`SadError::SerializedTooLarge`] when the encoding exceeds
-    /// [`MAX_SERIALIZED_BYTES`].
+    /// [`SadError::SerializedTooLarge`] if the encoding exceeds [`MAX_SERIALIZED_BYTES`].
     pub fn to_json_bytes(&self) -> Result<Vec<u8>, SadError> {
         let mut out = Vec::new();
         encode_map(self, &mut out);
@@ -243,12 +228,12 @@ impl Sad {
         Ok(out)
     }
 
-    /// Parses canonical or whitespace-padded JSON object bytes into an ordered map.
+    /// Parses a JSON object (whitespace allowed) into an ordered map.
     ///
     /// # Errors
     ///
-    /// Returns a typed [`SadError`] for oversized input, invalid UTF-8, malformed JSON,
-    /// unsupported numbers, duplicate fields, excessive nesting, or trailing content.
+    /// [`SadError`] for oversized input, invalid UTF-8, malformed JSON, unsupported numbers,
+    /// duplicate fields, excessive nesting, or trailing content.
     pub fn from_json_bytes(input: &[u8]) -> Result<Self, SadError> {
         if input.len() > MAX_SERIALIZED_BYTES {
             return Err(SadError::InputTooLarge {
@@ -328,11 +313,10 @@ const fn hex_digit(value: u32) -> u8 {
     }
 }
 
-/// Writes one JSON string literal using exactly the reference's escape set.
+/// Writes a JSON string literal with `JSON.stringify`'s escapes.
 ///
-/// `JSON.stringify` escapes only `"`, `\`, and the C0 control range, using the five short forms
-/// where they exist and lowercase `\u00xx` otherwise. Everything else, including `/`, DEL, and all
-/// non-ASCII scalar values, is emitted as raw UTF-8.
+/// Only `"`, `\` and C0 controls are escaped (short forms, else lowercase `\u00xx`); `/`, DEL and
+/// non-ASCII stay raw UTF-8.
 fn encode_text(text: &str, out: &mut Vec<u8>) {
     out.push(b'"');
     for character in text.chars() {
@@ -501,8 +485,7 @@ impl Parser<'_> {
                 });
             }
         }
-        // A fraction or exponent would go through IEEE-754 renormalization, so the whole token is
-        // rejected rather than silently re-spelled on output.
+        // IEEE-754 would re-spell a fraction or exponent on output, so reject it.
         if matches!(self.peek(), Some(b'.' | b'e' | b'E')) {
             return Err(SadError::UnsupportedNumber { offset: start });
         }
@@ -577,8 +560,7 @@ impl Parser<'_> {
         if let Some(scalar) = char::from_u32(u32::from(first)) {
             return Ok(scalar);
         }
-        // The only non-scalar values are surrogates; a high surrogate must be followed by an
-        // escaped low surrogate, exactly as the reference's own parser requires.
+        // A surrogate: a high one must be followed by an escaped low one, as in the reference.
         if !(0xd800..0xdc00).contains(&first) {
             return Err(SadError::LoneSurrogate { offset });
         }
@@ -616,7 +598,7 @@ impl Parser<'_> {
     }
 }
 
-/// Stable self-addressing-data construction and JSON codec failures.
+/// Self-addressing data construction and JSON codec failures.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum SadError {
@@ -656,12 +638,12 @@ pub enum SadError {
         /// Byte offset where the number token begins.
         offset: usize,
     },
-    /// A parsed integer lies outside the reference-representable safe range.
+    /// A parsed integer is outside the safe range.
     IntegerOutOfRangeAt {
         /// Byte offset where the number token begins.
         offset: usize,
     },
-    /// A constructed integer lies outside the reference-representable safe range.
+    /// A constructed integer is outside the safe range.
     IntegerOutOfRange {
         /// Rejected value.
         value: i64,
@@ -778,7 +760,7 @@ mod tests {
             br#"{"c":"\u0000\u0001\u000b\u000e\u001f"}"#.to_vec()
         );
 
-        // DEL and every non-ASCII scalar stay raw, exactly as `JSON.stringify` emits them.
+        // DEL and non-ASCII stay raw, as in `JSON.stringify`.
         let mut raw = Sad::new();
         raw.insert("r", SadValue::text("\u{7f}ö漢\u{1f600}"))?;
         assert_eq!(raw.to_json_bytes()?, "{\"r\":\"\u{7f}ö漢\u{1f600}\"}".as_bytes());
@@ -812,7 +794,7 @@ mod tests {
         }
     }
 
-    /// Parsing must stay linear: this document took hours when each character cost the rest of it.
+    /// Guards against quadratic string parsing.
     #[test]
     fn a_long_string_is_parsed_in_time_linear_in_its_length() -> Result<(), SadError> {
         let length = 4 * 1024 * 1024;
@@ -839,8 +821,7 @@ mod tests {
     fn escape_sequences_decode_including_surrogate_pairs() -> Result<(), SadError> {
         let parsed = Sad::from_json_bytes(br#"{"a":"A\/\u00f6\ud83d\ude00"}"#)?;
         assert_eq!(parsed.get_text("a"), Some("A/\u{f6}\u{1f600}"));
-        // Re-encoding normalizes the reference-permitted `\/` and `\uXXXX` forms to raw UTF-8,
-        // which is exactly what `JSON.stringify` does after `JSON.parse`.
+        // `\/` and `\uXXXX` re-encode as raw UTF-8, as `JSON.stringify` after `JSON.parse` does.
         assert_eq!(parsed.to_json_bytes()?, "{\"a\":\"A/\u{f6}\u{1f600}\"}".as_bytes());
         Ok(())
     }

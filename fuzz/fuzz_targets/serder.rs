@@ -5,8 +5,8 @@ use keri_protocol::serialization::{Sad, SerializedEvent};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    // Untrusted JSON must only ever produce a typed error or a value that survives a byte-exact
-    // encode/parse round trip, because a SAID is computed over exactly those bytes.
+    // Untrusted JSON yields a typed error or a value that round-trips byte-exactly, since a SAID
+    // covers exactly those bytes.
     if let Ok(sad) = Sad::from_json_bytes(data) {
         let Ok(encoded) = sad.to_json_bytes() else {
             panic_free_failure("accepted data did not re-encode");

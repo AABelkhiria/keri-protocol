@@ -71,8 +71,7 @@ proptest! {
         prop_assert_eq!(fail(text.parse::<Timestamp>())?, stamp);
     }
 
-    /// Mutating any single byte of a valid timestamp either keeps it valid or is refused; it never
-    /// panics and never silently repairs the input.
+    /// A one-byte mutation of a valid timestamp stays valid or is refused; never repaired.
     #[test]
     fn mutated_timestamps_are_rejected_or_canonical(
         text in timestamp_strategy(),
@@ -135,8 +134,7 @@ proptest! {
         prop_assert_eq!(recomputed.said(), &reply.said());
     }
 
-    /// Building the same reply twice is deterministic, and any change to any input changes the
-    /// identifier -- which is what makes a signature over it meaningful.
+    /// Building a reply is deterministic, and changing any input changes the identifier.
     #[test]
     fn every_input_is_committed_to(
         route in route_strategy(),

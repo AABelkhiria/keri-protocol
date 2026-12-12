@@ -19,8 +19,8 @@ reference for `ExchangeMessage::from_serialized` and `ExchangeMessage::embedded`
 
 ## Generation
 
-keripy is pinned by commit in `tools/reference-vectors/pyproject.toml` and locked, with hashes, in
-`uv.lock` beside it. From the repository root:
+keripy is pinned in `tools/reference-vectors/pyproject.toml` and locked in `uv.lock` beside it.
+From the repository root:
 
 ```bash
 uv sync --locked --project tools/reference-vectors
@@ -28,8 +28,7 @@ uv run --project tools/reference-vectors python tools/reference-vectors/exchange
 uv run --project tools/reference-vectors python tools/reference-vectors/exchange_keripy.py --check   # verify determinism
 ```
 
-Set `DYLD_LIBRARY_PATH=/opt/homebrew/lib` (or your libsodium location) if pysodium cannot find
-libsodium on its own.
+If pysodium cannot find libsodium, set `DYLD_LIBRARY_PATH=/opt/homebrew/lib` or your equivalent.
 
 ## Contents
 

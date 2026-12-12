@@ -25,9 +25,7 @@ fn backers(count: usize) -> Vec<String> {
 }
 
 proptest! {
-    /// The same inputs always derive the same registry, a different nonce a different one, and
-    /// the event is self-consistent: it reparses losslessly, its identifier is its own digest in
-    /// both fields, and its size matches its version string.
+    /// Derivation is deterministic and nonce-sensitive, and the event is self-consistent.
     #[test]
     fn inception_is_deterministic_and_self_consistent(
         nonce in "[A-Za-z0-9_-]{0,44}",
@@ -59,8 +57,8 @@ proptest! {
         );
     }
 
-    /// The default threshold is `ample` of the backer count — zero for none — written in
-    /// lowercase hexadecimal, and an explicit threshold is accepted exactly when it fits.
+    /// The default threshold is `ample` of the backer count in lowercase hex; an explicit one is
+    /// accepted exactly when it fits.
     #[test]
     fn thresholds_follow_the_reference_rules(
         backer_count in 0_usize..8,
@@ -118,7 +116,7 @@ proptest! {
         nonce in "[ -~]{0,64}",
         backer in "[ -~]{1,32}",
     ) {
-        // JSON-escaping characters change bytes but not values; the round trip proves fidelity.
+        // JSON-escaping characters change bytes but not values.
         let event = builder(&nonce)?
             .backers(vec![backer.clone()])
             .backer_threshold(1)

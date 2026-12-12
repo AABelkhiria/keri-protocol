@@ -1,15 +1,14 @@
 """Generates and checks receipt-message vectors from the pinned keripy.
 
-signify-ts declares the ``rct`` ilk but never builds or reads one -- KERIA receipts events on its
-behalf -- so ``src/event/receipt.rs`` is verified against keripy's ``receipt`` builder and the
-field layout its ``SerderKERI`` enforces on the way back in. keripy is pinned in
-``pyproject.toml`` and ``uv.lock`` beside this file; run from the repository root:
+signify-ts never builds or reads an ``rct`` (KERIA does), so ``src/event/receipt.rs`` is verified
+against keripy's ``receipt`` builder and the field layout its ``SerderKERI`` enforces. keripy is
+pinned in ``pyproject.toml`` and ``uv.lock`` beside this file; run from the repository root:
 
     uv sync --locked --project tools/reference-vectors
     DYLD_LIBRARY_PATH=/opt/homebrew/lib uv run --project tools/reference-vectors \\
         python tools/reference-vectors/receipt_keripy.py --write   # or --check
 
-``DYLD_LIBRARY_PATH`` is only needed where pysodium cannot find libsodium on its own.
+``DYLD_LIBRARY_PATH`` is only needed if pysodium cannot find libsodium.
 """
 
 import json

@@ -161,8 +161,7 @@ fn fixture_metadata_matches_the_pinned_reference() -> Result<(), Box<dyn Error>>
     assert_ne!(fixture.generated_on, "");
     assert_eq!(fixture.sources, ["src/keri/core/serder.ts", "test/core/serder.test.ts"]);
     assert!(fixture.notes.contains("Prefixer"));
-    // The pinned unit test asserts this Blake3 prefix, which proves the generator reproduced the
-    // exact mutation sequence that produces the non-ASCII case.
+    // The pinned unit test asserts this Blake3 prefix, proving the non-ASCII case was reproduced.
     assert_eq!(fixture.blake3_prefix, "ECHOi6qRaswNpvytpCtpvEh2cB2aLAwVHBLFinno3YVW");
     Ok(())
 }
@@ -253,8 +252,7 @@ fn reference_rejections_map_to_stable_rust_error_categories() -> Result<(), Box<
             }
             "unsupported_kind" => {
                 assert_eq!(case.rust_error_category, "UnsupportedSerializationKind");
-                // Rust makes a non-JSON kind unrepresentable: the version string parser is the
-                // only way to name one, and it rejects every kind outside the pinned table.
+                // Unrepresentable: the version-string parser rejects every non-JSON kind.
                 let sad = Sad::from_json_bytes(br#"{"v":"KERI10CBOR000000_"}"#)?;
                 assert!(matches!(
                     SerializedEvent::from_sad(sad),
@@ -287,8 +285,7 @@ fn reference_quirks_are_pinned_and_safely_diverged() -> Result<(), Box<dyn Error
     assert_ne!(numeric.note, "");
     assert_ne!(numeric.reference_raw, numeric.rust_raw);
     let sad = Sad::from_json_bytes(numeric.input_sad_json.as_bytes())?;
-    // Reading the reference's already-hoisted output reproduces it exactly; what Rust refuses to
-    // do is re-order fields that arrive in protocol order.
+    // Reading the reference's hoisted output reproduces it; Rust never re-orders fields.
     assert_eq!(sad.to_json_bytes()?, numeric.reference_raw.as_bytes());
     let mut protocol_order = Sad::new();
     protocol_order.insert("v", keri_protocol::serialization::SadValue::text("KERI10JSON000000_"))?;
@@ -322,8 +319,7 @@ fn reference_quirks_are_pinned_and_safely_diverged() -> Result<(), Box<dyn Error
         .err()
         .ok_or("expected a version rejection")?;
     assert_eq!(serialization_error_category(&error), embedded.rust_error_category);
-    // Rust also refuses to parse the message the reference produced, because its declared size
-    // does not match its byte length.
+    // Rust refuses the reference's message: declared size does not match byte length.
     assert!(matches!(
         SerializedEvent::parse(embedded.reference_raw.as_bytes()),
         Err(SerializationError::SizeMismatch { .. })

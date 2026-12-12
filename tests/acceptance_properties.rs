@@ -39,8 +39,7 @@ impl SignerEvents for NoEvents {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(160))]
 
-    /// A non-transferable reply replaces its prior exactly when its timestamp is later, and only
-    /// when signed by the authority itself.
+    /// A non-transferable reply replaces its prior only if later and signed by the authority.
     #[test]
     fn a_non_transferable_reply_is_newer_only_when_later(
         new in 0_u8..60,
@@ -70,9 +69,8 @@ proptest! {
         prop_assert_eq!(acceptance.couples(), [expected]);
     }
 
-    /// A transferable reply is stale when it names an earlier establishment event than its prior,
-    /// or the same one at a time no later; otherwise it goes on to the signer's log, which here is
-    /// unknown, so it escrows.
+    /// A transferable reply is stale if it names an earlier establishment event than its prior, or
+    /// the same one no later; otherwise it escrows on the unknown log.
     #[test]
     fn a_transferable_reply_is_ordered_by_establishment_then_time(
         new_second in 0_u8..60,

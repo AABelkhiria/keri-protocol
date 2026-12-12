@@ -169,8 +169,7 @@ fn fixture_metadata_and_constants_match_the_pinned_reference() -> Result<(), Box
     assert_eq!(fixture.sources, ["src/keri/core/core.ts", "test/core/serder.test.ts"]);
 
     assert_eq!(fixture.constants.verfullsize, VersionString::FULL_SIZE);
-    // MINSNIFFSIZE and MINSIGSIZE have no consumer in the pinned reference; they are recorded
-    // here and become Rust constants with their first real consumer.
+    // MINSNIFFSIZE and MINSIGSIZE have no consumer yet, so they are not Rust constants.
     assert_eq!(fixture.constants.minsniffsize, 12 + VersionString::FULL_SIZE);
     assert_eq!(fixture.constants.minsigsize, 4);
     assert!(fixture.constants.verex.starts_with("(KERI|ACDC)"));
@@ -296,8 +295,7 @@ fn reference_quirks_are_pinned_and_safely_diverged() -> Result<(), Box<dyn Error
     assert_eq!(parsed.version().major(), coercion.rust_major);
     assert_eq!(parsed.version().minor(), 0);
 
-    // The reference aliases and mutates one shared Version object; Rust values are immutable, so
-    // a parse can never change a later default.
+    // The reference mutates one shared Version object; Rust values are immutable.
     assert!(quirks.aliased_version_objects.all_returns_are_one_object);
     assert_eq!(quirks.aliased_version_objects.inputs.len(), 3);
     assert_ne!(quirks.aliased_version_objects.note, "");
@@ -311,8 +309,8 @@ fn reference_quirks_are_pinned_and_safely_diverged() -> Result<(), Box<dyn Error
     assert_eq!(before, after);
     assert_eq!(after.to_string(), fixture.default_versify.no_arguments);
 
-    // The reference emits invalid overlong or non-hexadecimal strings for out-of-range inputs;
-    // Rust rejects those states at construction, and also rejects the emitted text.
+    // The reference emits invalid strings for out-of-range inputs; Rust rejects both the inputs
+    // and the text.
     let overflow = &quirks.size_overflow_emission;
     assert_eq!(overflow.output.len(), VersionString::FULL_SIZE + 1);
     assert!(matches!(

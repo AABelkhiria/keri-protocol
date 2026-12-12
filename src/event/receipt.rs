@@ -1,19 +1,12 @@
 //! Receipt messages.
 //!
-//! A receipt (`rct`) is an endorser's acknowledgement of one key event. It names the identifier,
-//! sequence number and SAID of the event being receipted and nothing else; who receipted it is in
-//! the attachments: witness indexed signatures (`-B`), non-transferable receipt couples (`-C`) or
-//! transferable receipt quadruples (`-D`). Its `d` field is the receipted event's SAID, not a SAID
-//! of the receipt itself, so two witnesses receipting the same event produce identical bytes and
-//! differ only in what they attach.
+//! A receipt (`rct`) names the receipted event's identifier, sequence number and SAID (its `d` is
+//! the event's SAID, not its own). The endorser is in the attachments (`-B`, `-C` or `-D`), so
+//! receipts of one event by different witnesses have identical bytes.
 //!
-//! This ports `receipt` from keripy's `src/keri/core/eventing.py`, and the field layout keripy's
-//! `SerderKERI` enforces when it reads one back.
-//!
-//! A receipt is signed and attached with the same [`SignedMessageBuilder`] as a key event, and read
-//! back with [`stream`]: this module builds the message and extracts its fields, nothing more.
-//! Checking that the named event exists locally and that its SAID matches belongs to a validator
-//! that holds a log.
+//! Ports `receipt` from keripy's `src/keri/core/eventing.py` and the layout `SerderKERI` enforces.
+//! Sign with [`SignedMessageBuilder`], read with [`stream`]; checking the receipted event against
+//! a log is the validator's job.
 //!
 //! [`SignedMessageBuilder`]: crate::attachment::SignedMessageBuilder
 //! [`stream`]: crate::stream
@@ -43,15 +36,13 @@ pub struct ReceiptMessage {
 impl ReceiptMessage {
     /// Reads the receipt a parsed message carries.
     ///
-    /// The message must be a `rct` with exactly the five receipt fields in protocol order, as
-    /// keripy's `SerderKERI` requires: `v`, `t`, `d`, `i`, `s`.
+    /// Fields must be exactly `v`, `t`, `d`, `i`, `s`, as keripy's `SerderKERI` requires.
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::UnexpectedKind`] when the message is not a receipt,
-    /// [`EventError::UnexpectedFieldLayout`] when its fields are not exactly the receipt's, and
-    /// layered [`EventError::Prefix`], [`EventError::Said`] or [`EventError::Serialization`]
-    /// failures when a field holds malformed material.
+    /// [`EventError::UnexpectedKind`] if not a receipt; [`EventError::UnexpectedFieldLayout`] for
+    /// other fields; layered [`EventError::Prefix`], [`EventError::Said`] or
+    /// [`EventError::Serialization`] for malformed material.
     pub fn from_serialized(serialized: SerializedEvent) -> Result<Self, EventError> {
         let kind = serialized.sad().get_text(KIND_LABEL).unwrap_or_default();
         if kind != EventKind::Receipt.as_str() {
@@ -127,10 +118,7 @@ impl ReceiptMessage {
         self.sequence_number
     }
 
-    /// Returns the SAID of the receipted event.
-    ///
-    /// This is the receipt's `d` field. It identifies the event, not the receipt, so it is not
-    /// verifiable against the receipt's own bytes.
+    /// Returns the receipted event's SAID (the `d` field; not verifiable against the receipt).
     #[must_use]
     pub const fn said(&self) -> Said {
         self.said
@@ -182,8 +170,8 @@ impl ReceiptBuilder {
     ///
     /// # Errors
     ///
-    /// Returns layered [`EventError::Prefix`], [`EventError::Said`], [`EventError::Sad`] or
-    /// [`EventError::Serialization`] failures when a field cannot be encoded.
+    /// Layered [`EventError::Prefix`], [`EventError::Said`], [`EventError::Sad`] or
+    /// [`EventError::Serialization`] if a field cannot be encoded.
     pub fn build(self) -> Result<ReceiptMessage, EventError> {
         let mut fields = Sad::new();
         let mut insert = |label: &str, value: SadValue| -> Result<(), EventError> {

@@ -48,7 +48,7 @@ fn route_strategy() -> impl Strategy<Value = String> {
 }
 
 fn payload_strategy() -> impl Strategy<Value = Vec<(String, String)>> {
-    // `i` is excluded deliberately: it names the recipient and is refused, which has its own test.
+    // `i` names the recipient and is refused; tested separately.
     proptest::collection::vec(("[a-hj-z]{1,6}", "[ -~\\u{80}-\\u{2ff}]{0,24}"), 0..5)
 }
 
@@ -113,7 +113,7 @@ fn check_self_consistent(message: &ExchangeMessage) -> Result<(), TestCaseError>
         fail(claimed.verify(embeds, DEFAULT_SAID_LABEL, SaidVerification::strict()))?;
     }
 
-    // Every transposed stream is a whole number of quadlets, which is what lets a parser skip it.
+    // Every transposed stream is a whole number of quadlets.
     prop_assert!(message.attachments().len().is_multiple_of(4));
     Ok(())
 }
@@ -267,8 +267,7 @@ proptest! {
         prop_assert_ne!(original.said(), carrying.said());
     }
 
-    /// An embedded message survives transposition byte for byte, which is what lets a recipient
-    /// verify it against the signatures transposed with it.
+    /// An embedded message survives transposition byte for byte.
     #[test]
     fn an_embedded_message_survives_unchanged(labels in proptest::collection::vec(label_strategy(), 1..4)) {
         let event = embedded()?;
@@ -300,8 +299,7 @@ proptest! {
         }
     }
 
-    /// Each attached embed contributes exactly one pathed group, in embed order, and the
-    /// attachment itself is written verbatim.
+    /// Each attached embed adds one pathed group, in order, with its attachment verbatim.
     #[test]
     fn attachments_are_transposed_in_order(
         labels in proptest::collection::vec(label_strategy(), 1..4),

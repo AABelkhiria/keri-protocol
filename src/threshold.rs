@@ -1,8 +1,7 @@
 //! Exact numeric and weighted KERI signing thresholds.
 //!
-//! A threshold is either an unsigned hexadecimal signature count or one or more ordered clauses
-//! of exact rational weights. Every weighted clause must independently sum to at least one. This
-//! module uses checked integer arithmetic throughout.
+//! A threshold is a hexadecimal signature count or ordered clauses of exact rational weights, each
+//! clause summing to at least one. All arithmetic is checked.
 
 use std::{error::Error, fmt, num::NonZeroU128, str::FromStr};
 
@@ -18,11 +17,10 @@ pub const MAX_THRESHOLD_WEIGHTS: usize = 4_096;
 /// Maximum byte length of one rational-weight string.
 pub const MAX_WEIGHT_TEXT_BYTES: usize = 79;
 
-/// An exact, reduced weight in the inclusive range zero through one.
+/// An exact, reduced weight in `0..=1`.
 ///
-/// The canonical textual form is an integer when the denominator is one and `numerator/denominator`
-/// otherwise. Decimal input is accepted and converted exactly; exponent notation, signs, and
-/// whitespace are rejected.
+/// Displays as an integer or `numerator/denominator`. Decimal input is converted exactly;
+/// exponents, signs, and whitespace are rejected.
 ///
 /// ```
 /// use keri_protocol::threshold::RationalWeight;
@@ -47,7 +45,7 @@ pub struct RationalWeight {
 pub enum RationalWeightError {
     /// The weight string is empty.
     Empty,
-    /// The weight string exceeds the parser's explicit byte limit.
+    /// The weight string exceeds [`MAX_WEIGHT_TEXT_BYTES`].
     InputTooLarge {
         /// Actual input length in bytes.
         length: usize,
@@ -65,7 +63,7 @@ pub enum RationalWeightError {
     InvalidFormat,
     /// A rational denominator is zero.
     ZeroDenominator,
-    /// The exact value is outside the protocol weight range from zero through one.
+    /// The value is outside `0..=1`.
     OutOfRange,
     /// Checked integer parsing or decimal scaling exceeded `u128`.
     ArithmeticOverflow,
@@ -79,8 +77,8 @@ pub struct WeightClause {
 
 /// A validated KERI signing threshold.
 ///
-/// Private representation prevents empty weighted thresholds, underweight clauses, and invalid
-/// rational values. Numeric thresholds retain the full exact CESR `u128` range.
+/// Cannot hold an empty weighted threshold or an underweight clause. Numeric thresholds span the
+/// full `u128` range.
 ///
 /// ```
 /// use keri_protocol::threshold::{RationalWeight, SigningThreshold};
@@ -113,7 +111,7 @@ enum ThresholdKind {
 pub enum ThresholdError {
     /// A serialized threshold expression is empty.
     EmptyExpression,
-    /// A serialized threshold exceeds its explicit byte ceiling.
+    /// A serialized threshold exceeds [`MAX_THRESHOLD_EXPRESSION_BYTES`].
     ExpressionTooLarge {
         /// Actual input length in bytes.
         length: usize,
@@ -134,7 +132,7 @@ pub enum ThresholdError {
         /// Zero-based clause position.
         clause: usize,
     },
-    /// A weighted threshold exceeds the configured total-weight bound.
+    /// A weighted threshold exceeds [`MAX_THRESHOLD_WEIGHTS`].
     TooManyWeights {
         /// Observed total, or the first total beyond the bound.
         count: usize,
@@ -155,9 +153,9 @@ pub enum ThresholdError {
         /// Zero-based clause position.
         clause: usize,
     },
-    /// Checked rational summation exceeded the exact `u128` representation.
+    /// Checked arithmetic overflowed `u128`.
     ArithmeticOverflow {
-        /// Operation whose exact intermediate exceeded the bound.
+        /// Operation that overflowed.
         context: &'static str,
     },
     /// A selected signature index does not address any weight.
@@ -179,8 +177,8 @@ impl RationalWeight {
     ///
     /// # Errors
     ///
-    /// Returns [`RationalWeightError::ZeroDenominator`] for a zero denominator and
-    /// [`RationalWeightError::OutOfRange`] when `numerator` is greater than `denominator`.
+    /// [`RationalWeightError::ZeroDenominator`] for a zero denominator;
+    /// [`RationalWeightError::OutOfRange`] if `numerator > denominator`.
     pub fn new(numerator: u128, denominator: u128) -> Result<Self, RationalWeightError> {
         let denominator = NonZeroU128::new(denominator).ok_or(RationalWeightError::ZeroDenominator)?;
         if numerator > denominator.get() {
@@ -199,7 +197,7 @@ impl RationalWeight {
     ///
     /// # Errors
     ///
-    /// Returns a typed syntax, range, denominator, size, or checked-arithmetic failure.
+    /// [`RationalWeightError`] for bad syntax, range, denominator, size, or overflow.
     pub fn parse(input: &str) -> Result<Self, RationalWeightError> {
         if input.is_empty() {
             return Err(RationalWeightError::Empty);
@@ -311,9 +309,7 @@ impl WeightClause {
         self.weights.len()
     }
 
-    /// Returns whether this clause has no weights.
-    ///
-    /// Valid clauses are never empty, so this method always returns `false`.
+    /// Always `false`: valid clauses are never empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.weights.is_empty()
@@ -323,7 +319,7 @@ impl WeightClause {
 impl SigningThreshold {
     /// Constructs an exact numeric threshold.
     ///
-    /// Zero represents a disabled threshold and is intentionally never satisfied.
+    /// Zero is a disabled threshold and is never satisfied.
     #[must_use]
     pub const fn numeric(required: u128) -> Self {
         Self {
@@ -336,8 +332,8 @@ impl SigningThreshold {
     ///
     /// # Errors
     ///
-    /// Returns a typed failure for an empty threshold or clause, a clause whose weights sum below
-    /// one, too many weights, or checked rational-summation overflow.
+    /// [`ThresholdError`] for an empty threshold or clause, a clause below one, too many weights,
+    /// or overflow.
     pub fn weighted(clauses: Vec<Vec<RationalWeight>>) -> Result<Self, ThresholdError> {
         if clauses.is_empty() {
             return Err(ThresholdError::EmptyThreshold);
@@ -375,14 +371,11 @@ impl SigningThreshold {
         })
     }
 
-    /// Parses the reference's direct `sith` form.
-    ///
-    /// Bare text is a complete unsigned hexadecimal numeric threshold. A JSON array is either one
-    /// string-weight clause or an array of string-weight clauses.
+    /// Parses a `sith`: bare hexadecimal, or a JSON clause or array of clauses.
     ///
     /// # Errors
     ///
-    /// Returns a typed bound, JSON-shape, rational, clause, arithmetic, or CESR failure.
+    /// [`ThresholdError`] for any invalid input.
     pub fn from_sith(input: &str) -> Result<Self, ThresholdError> {
         validate_expression_length(input)?;
         if input.starts_with('[') {
@@ -393,14 +386,11 @@ impl SigningThreshold {
         }
     }
 
-    /// Parses canonical JSON threshold text.
-    ///
-    /// Numeric JSON is a hexadecimal string such as `"b"`; weighted JSON is a single array of
-    /// strings or an array of clause arrays.
+    /// Parses JSON: a hexadecimal string such as `"b"`, or a clause or array of clauses.
     ///
     /// # Errors
     ///
-    /// Returns a typed bound, JSON syntax/shape, rational, clause, arithmetic, or CESR failure.
+    /// [`ThresholdError`] for any invalid input.
     pub fn from_json(input: &str) -> Result<Self, ThresholdError> {
         validate_expression_length(input)?;
         let value = serde_json::from_str::<Value>(input).map_err(|source| ThresholdError::MalformedJson {
@@ -416,14 +406,11 @@ impl SigningThreshold {
         }
     }
 
-    /// Parses numeric threshold limen from exact CESR qualified-Base64 text.
-    ///
-    /// Weighted limen/Bexter construction is not implemented, so this method accepts numeric
-    /// material only.
+    /// Parses a numeric threshold limen from qualified Base64; weighted limen is unsupported.
     ///
     /// # Errors
     ///
-    /// Returns the underlying strict CESR material error.
+    /// [`ThresholdError::Cesr`] for invalid material.
     pub fn from_limen_qb64(input: &str) -> Result<Self, ThresholdError> {
         let number = CesrNumber::from_qb64(input).map_err(ThresholdError::from)?;
         Ok(Self::numeric(number.value()))
@@ -433,7 +420,7 @@ impl SigningThreshold {
     ///
     /// # Errors
     ///
-    /// Returns the underlying strict UTF-8 or CESR material error.
+    /// [`ThresholdError::Cesr`] for invalid UTF-8 or material.
     pub fn from_limen(input: &[u8]) -> Result<Self, ThresholdError> {
         let number = CesrNumber::from_qb64_bytes(input).map_err(ThresholdError::from)?;
         Ok(Self::numeric(number.value()))
@@ -469,10 +456,8 @@ impl SigningThreshold {
         self.size
     }
 
-    /// Returns canonical reference-compatible `sith` text.
-    ///
-    /// Numeric output is bare lowercase hexadecimal. Weighted output is canonical JSON, with a
-    /// single clause flattened to one array exactly as in the pinned reference.
+    /// Returns canonical `sith` text: bare lowercase hex, or JSON with a single clause flattened
+    /// as the reference does.
     #[must_use]
     pub fn canonical_sith(&self) -> String {
         match &self.kind {
@@ -490,13 +475,11 @@ impl SigningThreshold {
         }
     }
 
-    /// Returns numeric limen as UTF-8 CESR qualified-Base64 bytes.
-    ///
-    /// Weighted limen is `None`: Bexter-backed weighted limen is not implemented.
+    /// Returns numeric limen as qualified-Base64 bytes; `None` for weighted (unsupported).
     ///
     /// # Errors
     ///
-    /// Returns a CESR invariant error if numeric material cannot be encoded.
+    /// [`ThresholdError::Cesr`] if numeric material cannot be encoded.
     pub fn limen(&self) -> Result<Option<Vec<u8>>, ThresholdError> {
         match &self.kind {
             ThresholdKind::Numeric(number) => number.qb64_bytes().map(Some).map_err(ThresholdError::from),
@@ -506,13 +489,12 @@ impl SigningThreshold {
 
     /// Evaluates a set of verified signature indices.
     ///
-    /// Numeric thresholds count entries, matching the reference. Weighted thresholds deduplicate
-    /// indices and apply them to the flattened clause order. A zero numeric threshold is never
-    /// satisfied.
+    /// Numeric thresholds count entries, as the reference does; weighted thresholds deduplicate
+    /// indices over the flattened clauses.
     ///
     /// # Errors
     ///
-    /// Returns a typed out-of-range index or checked exact-summation failure.
+    /// [`ThresholdError::IndexOutOfRange`] or [`ThresholdError::ArithmeticOverflow`].
     pub fn is_satisfied_by(&self, indices: &[usize]) -> Result<bool, ThresholdError> {
         match &self.kind {
             ThresholdKind::Numeric(number) => {

@@ -284,8 +284,7 @@ fn the_seal_source_serializers_match() -> Result<(), Box<dyn Error>> {
     assert_eq!(core::str::from_utf8(&built)?, couple.raw);
     assert_eq!(built, decode_hex(&couple.raw_hex)?);
 
-    // The reference bakes the framing choice into two differently named functions; Rust makes it
-    // an argument, so the other combination is expressible too.
+    // Framing is an argument in Rust, not two functions, so the other combination is expressible.
     let plain_couple = SealSourceCouple::new(
         SequenceNumber::from_hex(&couple.sequence_number)?,
         Said::from_qb64(&couple.said)?,

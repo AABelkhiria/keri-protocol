@@ -1,16 +1,15 @@
 """Generates and checks query-message vectors from the pinned keripy.
 
-signify-ts has no ``qry`` at all -- KERIA queries on its behalf -- so ``src/event/query.rs`` is
-verified against keripy's ``query`` builder, the query blocks keripy's own askers compose
-(``WitnessInquisitor.query``, ``Hab.query`` and the mailbox ``Poller``), and the field layout its
-``SerderKERI`` enforces on the way back in. keripy is pinned in ``pyproject.toml`` and ``uv.lock``
-beside this file; run from the repository root:
+signify-ts has no ``qry`` (KERIA queries for it), so ``src/event/query.rs`` is verified against
+keripy's ``query`` builder, the query blocks its askers compose, and the field layout its
+``SerderKERI`` enforces. keripy is pinned in ``pyproject.toml`` and ``uv.lock`` beside this file;
+run from the repository root:
 
     uv sync --locked --project tools/reference-vectors
     DYLD_LIBRARY_PATH=/opt/homebrew/lib uv run --project tools/reference-vectors \\
         python tools/reference-vectors/query_keripy.py --write   # or --check
 
-``DYLD_LIBRARY_PATH`` is only needed where pysodium cannot find libsodium on its own.
+``DYLD_LIBRARY_PATH`` is only needed if pysodium cannot find libsodium.
 """
 
 import json

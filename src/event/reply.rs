@@ -1,13 +1,9 @@
 //! Reply messages.
 //!
-//! A reply carries routed data that a controller signs — authorising an endpoint role, announcing
-//! a location scheme — rather than an entry in a key event log. It has no identifier prefix and no
-//! sequence number: only its route, its timestamp, and the attributes being asserted.
-//!
-//! This module ports `reply` from `src/keri/core/eventing.ts`, and reads one back the way keripy's
-//! `Revery.processReply` does: the fields must be exactly the reply's, and the SAID must verify.
-//! The routes a reply is addressed to, and what each carries, are [`route`]'s; whether a reply
-//! replaces the one already accepted for its route is [`acceptance`]'s.
+//! A reply carries signed routed data (endpoint roles, location schemes), not a log entry: no
+//! prefix or sequence number. Ports `reply` from `src/keri/core/eventing.ts` and reads it back as
+//! keripy's `Revery.processReply` does. See [`route`] for routes and [`acceptance`] for
+//! replacement rules.
 
 pub mod acceptance;
 pub mod route;
@@ -36,16 +32,10 @@ pub const FIELD_LABELS: [&str; 6] = [
     ANCHORS_LABEL,
 ];
 
-/// Largest route this builder accepts, in bytes.
-///
-/// Routes in use are short paths such as `/end/role/add`; this ceiling exists so an untrusted
-/// route cannot inflate a message without limit.
+/// Largest route accepted, in bytes; bounds untrusted input.
 pub const MAX_ROUTE_BYTES: usize = 1024;
 
 /// A finished, serialized reply message.
-///
-/// Unlike a key event this carries no identifier prefix or sequence number, so it is a distinct
-/// type rather than a variant of [`KeyEvent`](crate::event::KeyEvent).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReplyMessage {
     serialized: SerializedEvent,
@@ -56,18 +46,14 @@ pub struct ReplyMessage {
 impl ReplyMessage {
     /// Reads the reply a parsed message carries, verifying its SAID.
     ///
-    /// The message must be a `rpy` with exactly the six reply fields in protocol order, as
-    /// keripy's `SerderKERI` requires, and its `d` must be the digest of its own bytes, which
-    /// keripy's `Revery.processReply` checks before routing it.
+    /// Fields must be exactly [`FIELD_LABELS`] (keripy's `SerderKERI`) and `d` must verify (as
+    /// keripy's `Revery.processReply` checks).
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::UnexpectedKind`] when the message is not a reply,
-    /// [`EventError::UnexpectedFieldLayout`] when its fields are not exactly the reply's,
-    /// [`EventError::UnexpectedFieldShape`] when a field has the wrong shape,
-    /// [`EventError::Timestamp`] for a malformed `dt`, [`EventError::RouteTooLong`] for an
-    /// overlong route, and layered [`EventError::Said`] failures when `d` is malformed or does not
-    /// match the message.
+    /// [`EventError::UnexpectedKind`]; [`EventError::UnexpectedFieldLayout`];
+    /// [`EventError::UnexpectedFieldShape`]; [`EventError::Timestamp`] for a bad `dt`;
+    /// [`EventError::RouteTooLong`]; layered [`EventError::Said`] if `d` is malformed or wrong.
     pub fn from_serialized(serialized: SerializedEvent) -> Result<Self, EventError> {
         let kind = serialized.sad().get_text(KIND_LABEL).unwrap_or_default();
         if kind != EventKind::Reply.as_str() {
@@ -145,10 +131,7 @@ impl ReplyMessage {
         &self.serialized
     }
 
-    /// Returns the message's self-addressing identifier.
-    ///
-    /// A reply carries an ordinary SAID, so a recipient recomputes it with
-    /// [`Said::verify`](crate::said::Said::verify).
+    /// Returns the message's SAID, checkable with [`Said::verify`](crate::said::Said::verify).
     #[must_use]
     pub const fn said(&self) -> Said {
         self.said
@@ -191,13 +174,6 @@ pub struct ReplyBuilder {
 
 impl ReplyBuilder {
     /// Starts a reply addressed to `route`, stamped at `timestamp`.
-    ///
-    /// The timestamp is required: reading the system clock would make the message — and therefore
-    /// its SAID — depend on when it was built. A caller that wants "now" formats it and parses a
-    /// [`Timestamp`].
-    ///
-    /// The route is a plain string; the typed route table, with the multisig and IPEX routes,
-    /// belongs to the client.
     #[must_use]
     pub fn new(route: impl Into<String>, timestamp: Timestamp) -> Self {
         Self {
@@ -218,9 +194,8 @@ impl ReplyBuilder {
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::RouteTooLong`] for a route above [`MAX_ROUTE_BYTES`], and layered
-    /// [`EventError::Said`], [`EventError::Sad`], or [`EventError::Serialization`] failures for
-    /// attributes that cannot be encoded.
+    /// [`EventError::RouteTooLong`] above [`MAX_ROUTE_BYTES`]; layered [`EventError::Said`],
+    /// [`EventError::Sad`] or [`EventError::Serialization`] for unencodable attributes.
     pub fn build(self) -> Result<ReplyMessage, EventError> {
         if self.route.len() > MAX_ROUTE_BYTES {
             return Err(EventError::RouteTooLong {
@@ -276,7 +251,6 @@ mod tests {
             .attributes(end_role_attributes()?)
             .build()?;
         let labels: Vec<&str> = reply.sad().entries().map(|(label, _)| label).collect();
-        // A reply has no identifier and no sequence number.
         assert_eq!(labels, ["v", "t", "d", "dt", "r", "a"]);
         assert!(!reply.sad().contains("i"));
         assert!(!reply.sad().contains("s"));
@@ -286,7 +260,7 @@ mod tests {
 
     #[test]
     fn the_pinned_reference_routes_are_exact() -> Result<(), Box<dyn Error>> {
-        // The two routes the pinned `test/app/aiding.test.ts` exercises.
+        // From the reference's `test/app/aiding.test.ts`.
         let end_role = ReplyBuilder::new("/end/role/add", stamp()?)
             .attributes(end_role_attributes()?)
             .build()?;
@@ -315,7 +289,7 @@ mod tests {
 
     #[test]
     fn an_empty_route_and_no_attributes_are_accepted() -> Result<(), Box<dyn Error>> {
-        // The reference defaults both, so both have to remain expressible.
+        // The reference defaults both.
         let reply = ReplyBuilder::new("", stamp()?).build()?;
         assert_eq!(
             core::str::from_utf8(reply.raw())?,
@@ -345,8 +319,7 @@ mod tests {
     fn a_non_ascii_route_is_measured_in_bytes() -> Result<(), Box<dyn Error>> {
         let reply = ReplyBuilder::new("/ünïcode", stamp()?).build()?;
         assert_eq!(reply.route(), Some("/ünïcode"));
-        // Two of the characters are two bytes each, so the message is longer than its character
-        // count suggests; the version string counts bytes.
+        // The version string counts bytes, not characters.
         assert_eq!(reply.serialized().size(), reply.raw().len());
         assert_eq!(reply.sad().get_text("v"), Some("KERI10JSON000096_"));
         Ok(())
@@ -379,7 +352,6 @@ mod tests {
             .build()?;
         assert_eq!(reply.serialized().size(), reply.raw().len());
         assert_eq!(SerializedEvent::parse(reply.raw())?.sad(), reply.sad());
-        // A reply carries an ordinary SAID, so the ordinary check applies.
         reply
             .said()
             .verify(reply.sad(), DEFAULT_SAID_LABEL, SaidVerification::strict())?;
@@ -391,7 +363,6 @@ mod tests {
     fn the_timestamp_is_committed_to() -> Result<(), Box<dyn Error>> {
         let first = ReplyBuilder::new("/x", stamp()?).build()?;
         let second = ReplyBuilder::new("/x", Timestamp::parse("2021-06-27T21:26:21.233258+00:00")?).build()?;
-        // One microsecond apart is a different message with a different identifier.
         assert_ne!(first.said(), second.said());
         assert_eq!(first.raw().len(), second.raw().len());
         Ok(())

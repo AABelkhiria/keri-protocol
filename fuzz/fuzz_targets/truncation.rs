@@ -5,8 +5,8 @@ use keri_protocol::stream::{StreamError, parse_stream};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    // Every prefix of a stream that parses: it is refused as cut short, or it parses to the
-    // leading messages of the whole stream and accounts for every byte of the prefix.
+    // Each prefix of a parsing stream is refused as cut short, or parses to the stream's leading
+    // messages and consumes every byte.
     let Some((&step, data)) = data.split_first() else {
         return;
     };

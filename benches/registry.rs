@@ -1,8 +1,4 @@
-//! Microbenchmark for registry inception.
-//!
-//! A registry inception is one event build — a serialization for sizing, a BLAKE3-256 digest, and
-//! a final serialization — with no key derivation, so this measures the pure construction cost a
-//! client pays per registry.
+//! Microbenchmark for registry inception: two serializations and one digest, no key derivation.
 
 use std::hint::black_box;
 
@@ -26,7 +22,7 @@ fn benchmark_inception(criterion: &mut Criterion) {
         });
     });
 
-    // Three backers with the defaulted threshold, which is the witnessed shape.
+    // Three backers with the defaulted threshold.
     let backers: Vec<String> = (0..3).map(|index| format!("backer-{index}")).collect();
     criterion.bench_function("registry_incept_three_backers", |bencher| {
         bencher.iter(|| {

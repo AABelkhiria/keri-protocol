@@ -1,16 +1,15 @@
 """Generates and checks message-stream vectors from the pinned keripy.
 
-signify-ts never parses a KERI stream -- KERIA does that for it -- so the stream walker in
-``src/stream.rs`` is verified against keripy's ``Parser.msgParsator``. Every case here is a
-complete stream built with keripy's own primitives, then fed to keripy's parser, which records what
-it dispatched to its event, receipt, reply and query processors. keripy is pinned in
-``pyproject.toml`` and ``uv.lock`` beside this file; run from the repository root:
+signify-ts never parses a KERI stream (KERIA does), so ``src/stream.rs`` is verified against
+keripy's ``Parser.msgParsator``: each case is a stream built with keripy's primitives and fed to
+its parser, recording what it dispatched. keripy is pinned in ``pyproject.toml`` and ``uv.lock``
+beside this file; run from the repository root:
 
     uv sync --locked --project tools/reference-vectors
     DYLD_LIBRARY_PATH=/opt/homebrew/lib uv run --project tools/reference-vectors \\
         python tools/reference-vectors/stream_keripy.py --write   # or --check
 
-``DYLD_LIBRARY_PATH`` is only needed where pysodium cannot find libsodium on its own.
+``DYLD_LIBRARY_PATH`` is only needed if pysodium cannot find libsodium.
 """
 
 import json

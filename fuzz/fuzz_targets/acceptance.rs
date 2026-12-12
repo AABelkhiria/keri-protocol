@@ -8,7 +8,7 @@ use keri_protocol::serialization::SerializedEvent;
 use keri_protocol::stream::Message;
 use libfuzzer_sys::fuzz_target;
 
-/// The inception event pinned across the crate's fixtures, standing in for every signer's log.
+/// The pinned inception event, standing in for every signer's log.
 const EVENT: &str = concat!(
     r#"{"v":"KERI10JSON000125_","t":"icp","d":"EIflL4H4134zYoRM6ls6Q086RLC_BhfNFh5uk-WxvhsL","#,
     r#""i":"EIflL4H4134zYoRM6ls6Q086RLC_BhfNFh5uk-WxvhsL","s":"0","kt":1,"#,
@@ -25,8 +25,7 @@ impl SignerEvents for OneEvent {
 }
 
 fuzz_target!(|data: &[u8]| {
-    // A signed reply from anyone: the decision never panics, and whatever it accepts it accepts on
-    // the strength of a signature, never of an empty attachment list.
+    // Acceptance never panics and always rests on a signature, never an empty attachment list.
     let events = OneEvent(SerializedEvent::parse(EVENT.as_bytes()).ok());
     if let Ok(message) = Message::from_bytes(data)
         && let Ok(reply) = ReplyMessage::from_serialized(message.event().clone())

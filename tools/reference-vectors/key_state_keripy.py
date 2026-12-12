@@ -1,15 +1,14 @@
 """Generates and checks key-state vectors from the pinned keripy.
 
-signify-ts only reads key states from KERIA and never builds, validates or compares one, so
-``src/event/key_state.rs`` is verified against keripy's ``state`` builder, its ``KeyStateRecord``
-field layout, and ``diffState`` from ``keri.app.watching``. keripy is pinned in ``pyproject.toml``
-and ``uv.lock`` beside this file; run from the repository root:
+signify-ts never builds, validates or compares a key state, so ``src/event/key_state.rs`` is
+verified against keripy's ``state``, ``KeyStateRecord`` and ``diffState``. keripy is pinned in
+``pyproject.toml`` and ``uv.lock`` beside this file; run from the repository root:
 
     uv sync --locked --project tools/reference-vectors
     DYLD_LIBRARY_PATH=/opt/homebrew/lib uv run --project tools/reference-vectors \\
         python tools/reference-vectors/key_state_keripy.py --write   # or --check
 
-``DYLD_LIBRARY_PATH`` is only needed where pysodium cannot find libsodium on its own.
+``DYLD_LIBRARY_PATH`` is only needed if pysodium cannot find libsodium.
 """
 
 import json

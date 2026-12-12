@@ -62,8 +62,8 @@ proptest! {
         let second = said_value(Said::compute(&sad, DigestAlgorithm::Blake3_256, DEFAULT_SAID_LABEL))?;
         prop_assert_eq!(first.said(), second.said());
 
-        // Recomputing over already-completed data yields the same identifier, because derivation
-        // replaces the identifier field either way. This is what makes verification possible.
+        // Recomputing over completed data yields the same identifier; derivation replaces the
+        // field either way.
         let recomputed = said_value(Said::compute(first.sad(), DigestAlgorithm::Blake3_256, DEFAULT_SAID_LABEL))?;
         prop_assert_eq!(recomputed.said(), first.said());
         prop_assert_eq!(recomputed.sad(), first.sad());
@@ -76,8 +76,7 @@ proptest! {
         let sad = build_sad(true, &payload)?;
         let computed = said_value(Said::compute(&sad, DigestAlgorithm::Blake3_256, DEFAULT_SAID_LABEL))?;
 
-        // The placeholder and the identifier are the same width, so the size the version string
-        // recorded during hashing still describes the finished message exactly.
+        // The placeholder and identifier are the same width, so the recorded size still holds.
         let declared = computed
             .sad()
             .get_text("v")
@@ -133,8 +132,8 @@ proptest! {
         let computed = said_value(Said::compute(&sad, DigestAlgorithm::Blake3_256, DEFAULT_SAID_LABEL))?;
         let said = *computed.said();
 
-        // The input still has an empty identifier field. Its digest matches, because derivation
-        // replaces that field -- which is exactly why the reference's default accepts it.
+        // The empty identifier field still digests the same, which is why the reference's default
+        // accepts it.
         said_value(said.verify(&sad, DEFAULT_SAID_LABEL, SaidVerification::digest_only()))?;
         let strict = said.verify(&sad, DEFAULT_SAID_LABEL, SaidVerification::strict());
         prop_assert!(matches!(strict, Err(SaidError::LabelFieldMismatch)));

@@ -1,8 +1,5 @@
-//! Microbenchmarks for reading exchange messages.
-//!
-//! An agent reads every `exn` a peer sends before it knows who sent it, so the cost is paid on
-//! input an attacker controls. The measured message is the credential grant keripy built for
-//! `fixtures/exchange-keripy/v1.json`: three embedded messages, each with its own attachments.
+//! Microbenchmarks for reading exchange messages, measured on the keripy credential grant from
+//! `fixtures/exchange-keripy/v1.json` (three embeds, each with attachments).
 
 use std::hint::black_box;
 
@@ -22,8 +19,7 @@ struct Case {
     stream: String,
 }
 
-/// The recorded grant stream, or nothing if the fixture changed shape, which the first
-/// measurement makes obvious.
+/// The recorded grant stream, or empty if the fixture changed shape.
 fn grant() -> Vec<u8> {
     serde_json::from_str::<Fixture>(include_str!("../fixtures/exchange-keripy/v1.json"))
         .ok()

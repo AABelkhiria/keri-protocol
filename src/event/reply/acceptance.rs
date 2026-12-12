@@ -1,30 +1,18 @@
 //! Best-available-data acceptance of replies.
 //!
-//! A reply is authoritative data, an endpoint role, a location, a key state, that its signer may
-//! replace at any time with a newer one. Best-available-data acceptance (BADA) decides whether an
-//! incoming reply replaces the one already accepted for the same route key:
+//! Decides whether an incoming reply replaces the one accepted for the same route key:
 //!
-//! - signed by a non-transferable key, it is newer when its timestamp is later;
-//! - signed by a transferable identifier, it is newer when the establishment event whose keys
-//!   signed it is later, or the same one with a later timestamp.
+//! - non-transferable signer: newer when its timestamp is later;
+//! - transferable signer: newer when its signing establishment event is later, or the same with a
+//!   later timestamp.
 //!
-//! The signature must also be the authority's own, and must verify: a non-transferable signature
-//! against its key, a transferable group against the keys and threshold of the signer's
-//! establishment event at the sequence number the group names. When that event is not yet known,
-//! or the group falls short of the threshold, the reply is escrowed for later rather than refused.
+//! The signature must be the authority's and verify (a group against the signer's establishment
+//! event it names). An unknown event or an unmet threshold escrows rather than refuses.
 //!
-//! This ports `Revery.acceptReply` from keripy's `src/keri/core/routing.py`, with
-//! `validateSigs` and `verifySigs` from `src/keri/core/eventing.py`, as a decision: it reads no
-//! database and writes none. The caller says what was accepted before ([`AcceptedReply`]) and
-//! supplies the signer's events ([`SignerEvents`]); [`accept`] says, for each attached signature,
-//! whether it was accepted, skipped or escrowed, and why. Storing the reply, escrowing it and
-//! asking for the signer's key state are the caller's.
-//!
-//! Skipping a signature made with the caller's own keys on a reply that did not originate locally
-//! is a policy about the caller's identity, so it is left to the caller.
-//!
-//! A signature whose index is past the end of the signer's key list is skipped, like any other
-//! that does not verify.
+//! Ports `Revery.acceptReply` (keripy `src/keri/core/routing.py`) with `validateSigs` and
+//! `verifySigs` (`src/keri/core/eventing.py`) as a pure decision: the caller supplies
+//! [`AcceptedReply`] and [`SignerEvents`], and handles storage, escrow and skipping its own keys
+//! on non-local replies.
 
 use keri_cesr::crypto::signature::IndexedSignature;
 use keri_cesr::crypto::verifier::VerificationKey;
@@ -54,8 +42,7 @@ impl AcceptedReply {
         }
     }
 
-    /// Records that it was signed by a transferable identifier from its establishment event at
-    /// `sequence_number`.
+    /// Records it was signed transferably from the establishment event at `sequence_number`.
     #[must_use]
     pub const fn signed_at(mut self, sequence_number: u128) -> Self {
         self.establishment = Some(sequence_number);
@@ -137,9 +124,7 @@ impl Acceptance {
             .any(|outcome| matches!(outcome, Outcome::Escrowed(_)))
     }
 
-    /// Returns the outcome of each non-transferable receipt couple, in attachment order.
-    ///
-    /// Couples after the first accepted one are not considered, as in keripy.
+    /// Returns each receipt couple's outcome, stopping after the first accepted (as keripy does).
     #[must_use]
     pub fn couples(&self) -> &[Outcome] {
         &self.couples
@@ -157,11 +142,9 @@ impl Acceptance {
 ///
 /// # Errors
 ///
-/// Returns, as keripy raises, [`EventError::SignatureGroupMismatch`] when the signer's event at
-/// the group's sequence number is not the one the group names; [`EventError::NoSigningKeys`] when
-/// that event carries no keys; [`EventError::SigningThresholdExceedsKeys`] when its threshold needs
-/// more keys than it lists; [`EventError::NoVerifiedSignatures`] when not one signature in the
-/// group verifies; and layered parsing failures for a malformed signer event.
+/// Where keripy raises: [`EventError::SignatureGroupMismatch`] if the signer's event is not the
+/// one the group names; [`EventError::NoSigningKeys`]; [`EventError::SigningThresholdExceedsKeys`];
+/// [`EventError::NoVerifiedSignatures`] if no group signature verifies; layered parsing errors.
 pub fn accept(
     reply: &ReplyMessage,
     attachments: &Attachments,
@@ -253,8 +236,7 @@ fn group_outcome(
     }
 }
 
-/// keripy's `verifySigs`: drops repeated signatures, then keeps the index of every signature that
-/// verifies against the key at its index. A signature whose index is past the end is dropped.
+/// keripy's `verifySigs`: dedupes, then keeps indices that verify (out-of-range ones are dropped).
 fn verified_indices(signatures: &[IndexedSignature], keys: &[VerificationKey], message: &[u8]) -> Vec<usize> {
     let mut seen: Vec<&IndexedSignature> = Vec::with_capacity(signatures.len());
     let mut indices = Vec::new();

@@ -1,9 +1,6 @@
 //! Rotation and delegated-rotation events.
 //!
-//! A rotation event replaces an identifier's signing keys with the ones its previous establishment
-//! event committed to, commits to the next set in turn, and may add or remove witnesses.
-//!
-//! This module ports the `rotate` half of `src/keri/core/eventing.ts`.
+//! Ports `rotate` from `src/keri/core/eventing.ts`.
 
 use keri_cesr::crypto::digest::Digest;
 use keri_cesr::crypto::verifier::VerificationKey;
@@ -93,8 +90,6 @@ pub struct RotationBuilder {
 
 impl RotationBuilder {
     /// Starts a rotation of `identifier` following the event whose digest is `prior`.
-    ///
-    /// The identifier and prior digest are both required.
     #[must_use]
     pub fn new(identifier: IdentifierPrefix, prior: Said, sequence_number: u128, keys: Vec<VerificationKey>) -> Self {
         Self {
@@ -129,9 +124,7 @@ impl RotationBuilder {
         self
     }
 
-    /// Commits to the digests of the keys this identifier may rotate to next.
-    ///
-    /// Leaving this empty abandons the identifier.
+    /// Commits to the next keys' digests; empty abandons the identifier.
     #[must_use]
     pub fn next_key_digests(mut self, digests: Vec<Digest>) -> Self {
         self.next_key_digests = digests;
@@ -166,9 +159,7 @@ impl RotationBuilder {
         self
     }
 
-    /// Sets how many witness receipts an event needs after this rotation takes effect.
-    ///
-    /// Defaults to [`ample`] of the resulting witness set.
+    /// Sets the witness threshold after this rotation; defaults to [`ample`] of the resulting set.
     #[must_use]
     pub fn witness_threshold(mut self, threshold: u32) -> Self {
         self.witness_threshold = Some(threshold);
@@ -184,10 +175,8 @@ impl RotationBuilder {
 
     /// Chooses how the witness threshold is written.
     ///
-    /// Rotation defaults to [`ThresholdEncoding::Integer`], matching the reference's `intive = true`
-    /// — the opposite of inception's default. The setting affects only the witness threshold here:
-    /// the reference writes rotation's signing thresholds as text either way, and that is
-    /// reproduced because it is observable on the wire.
+    /// Defaults to [`ThresholdEncoding::Integer`] (the reference's `intive = true`). Signing
+    /// thresholds are always text, as the reference writes them.
     #[must_use]
     pub const fn threshold_encoding(mut self, encoding: ThresholdEncoding) -> Self {
         self.encoding = encoding;
@@ -198,16 +187,15 @@ impl RotationBuilder {
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::SequenceNumberTooSmall`] for sequence number zero, which belongs to
-    /// the inception event; the threshold and witness errors listed on
-    /// [`InceptionBuilder::build`](crate::event::inception::InceptionBuilder::build); and
-    /// [`EventError::ConflictingWitnessLists`] or [`EventError::WitnessCutNotPresent`] when the
-    /// cuts and additions do not describe a consistent change to the witness set.
+    /// [`EventError::SequenceNumberTooSmall`] for sequence number zero; the threshold and witness
+    /// errors of [`InceptionBuilder::build`](crate::event::inception::InceptionBuilder::build);
+    /// [`EventError::ConflictingWitnessLists`] or [`EventError::WitnessCutNotPresent`] for an
+    /// inconsistent witness change.
     pub fn build(self) -> Result<KeyEvent, EventError> {
         if self.sequence_number < 1 {
             return Err(EventError::SequenceNumberTooSmall);
         }
-        // Resolved before any field is moved out, because it inspects three lists together.
+        // Before any field is moved out.
         let resulting = self.resulting_witnesses()?;
 
         let signing = match self.signing_threshold {
@@ -293,8 +281,7 @@ impl RotationBuilder {
                 second: WITNESS_ADDS_LABEL,
             });
         }
-        // Every removal has to name a witness that is actually in effect, or the resulting set
-        // would not have the size the arithmetic below claims.
+        // Keeps the size arithmetic below correct.
         if cuts.iter().any(|witness| !current.contains(witness)) {
             return Err(EventError::WitnessCutNotPresent);
         }
@@ -311,8 +298,7 @@ impl RotationBuilder {
 
 /// Renders the witness threshold for a rotation event.
 ///
-/// A zero threshold is written as text even under integer encoding, as the reference writes it:
-/// it changes the bytes the event commits to.
+/// Zero is written as text even under integer encoding, as the reference does.
 fn rotation_witness_threshold_value(threshold: u32, encoding: ThresholdEncoding) -> SadValue {
     if threshold == 0 {
         return witness_threshold_value(threshold, ThresholdEncoding::Text);
@@ -358,7 +344,6 @@ mod tests {
                 "v", "t", "d", "i", "s", "p", "kt", "k", "nt", "n", "bt", "br", "ba", "a"
             ]
         );
-        // A rotation carries no configuration field.
         assert!(!event.sad().contains("c"));
         assert_eq!(event.kind(), EventKind::Rotation);
         Ok(())
@@ -374,7 +359,6 @@ mod tests {
         assert_eq!(delegated.kind(), EventKind::DelegatedRotation);
         assert_eq!(delegated.sad().get_text("t"), Some("drt"));
         assert_eq!(RotationKind::default(), RotationKind::Rotation);
-        // Same size, different content, so a different identifier.
         assert_eq!(ordinary.raw().len(), delegated.raw().len());
         assert_ne!(ordinary.said(), delegated.said());
         Ok(())
@@ -394,7 +378,6 @@ mod tests {
             assert_eq!(event.sad().get_text("s"), Some(expected));
             assert_eq!(event.sequence_number(), number);
         }
-        // Sequence number zero belongs to the inception event.
         assert!(matches!(
             RotationBuilder::new(
                 IdentifierPrefix::from_qb64(IDENTIFIER)?,
@@ -423,7 +406,6 @@ mod tests {
             .witnesses(vec![witness(WITNESS_A)?, witness(WITNESS_B)?])
             .witness_cuts(vec![witness(WITNESS_A)?])
             .build()?;
-        // Two witnesses less one leaves one, which needs one receipt.
         assert_eq!(event.sad().get("bt"), Some(&SadValue::Integer(1)));
         assert_eq!(
             event.sad().get("br"),
@@ -484,15 +466,12 @@ mod tests {
             .threshold_encoding(ThresholdEncoding::Text)
             .build()?;
 
-        // Rotation defaults to integer encoding, the opposite of inception.
         assert_eq!(integer.sad().get("bt"), Some(&SadValue::Integer(1)));
         assert_eq!(text.sad().get("bt"), Some(&SadValue::text("1")));
-        // The signing thresholds stay textual either way, as the reference writes them.
         assert_eq!(integer.sad().get("kt"), Some(&SadValue::text("1")));
         assert_eq!(text.sad().get("kt"), Some(&SadValue::text("1")));
         assert_eq!(integer.sad().get("nt"), Some(&SadValue::text("1")));
 
-        // A zero threshold stays textual even under integer encoding.
         let empty = builder()?.next_key_digests(vec![digest()?]).build()?;
         assert_eq!(empty.sad().get("bt"), Some(&SadValue::text("0")));
         Ok(())
@@ -505,7 +484,6 @@ mod tests {
         assert_eq!(SerializedEvent::parse(event.raw())?.sad(), event.sad());
         assert_eq!(event.identifier().qb64()?, IDENTIFIER);
         assert_eq!(event.sad().get_text("p"), Some(IDENTIFIER));
-        // The event's own SAID differs from the prior digest it references.
         assert_ne!(event.said().qb64()?, IDENTIFIER);
         Ok(())
     }

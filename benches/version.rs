@@ -1,8 +1,4 @@
 //! Microbenchmarks for version-string parsing/formatting and event-kind parsing.
-//!
-//! Every received KERI or ACDC event carries one seventeen-character version string and one ilk,
-//! so both parses run repeatedly over attacker-controlled input; formatting runs once per built
-//! event. Inputs are fixed constants, so no fixture loading or allocation setup is measured.
 
 use std::hint::black_box;
 use std::str::FromStr;

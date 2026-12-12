@@ -1,21 +1,17 @@
 //! Query messages.
 //!
-//! A query (`qry`) asks another actor, a witness or watcher, for what it holds about an
-//! identifier: its key state (`ksn`), its key event log (`logs`), or a mailbox (`mbx`). The message
-//! names a route, a reply route the asker wants the answer on, a timestamp, and a query block
-//! whose keys depend on the route. The asker signs it with a last-establishment signature group
-//! (`-H`) when transferable or a receipt couple (`-C`) when not, through
+//! A query (`qry`) asks a witness or watcher for an identifier's key state (`ksn`), log (`logs`)
+//! or mailbox (`mbx`). Sign it with a `-H` group (transferable) or `-C` couple (not) through
 //! [`SignedMessageBuilder`](crate::attachment::SignedMessageBuilder).
 //!
-//! This ports `query` from keripy's `src/keri/core/eventing.py`, the field layout keripy's
-//! `SerderKERI` enforces when reading one, and the query-block layout keripy's own askers write.
+//! Ports keripy's `query` (`src/keri/core/eventing.py`) and the layouts `SerderKERI` enforces and
+//! keripy's askers write.
 //!
 //! # The query block
 //!
-//! keripy builds the block as the route's own keys first, then the identifier being asked about
-//! (`i`) and the actor being asked (`src`), always last. [`QueryArguments`] writes that order and
-//! reads it back; a caller with a block the typed arguments cannot express passes a [`Sad`] to
-//! [`QueryBuilder::query`] directly.
+//! keripy writes the route's keys first, then `i` (asked about) and `src` (asked), always last.
+//! [`QueryArguments`] writes and reads that order; pass a [`Sad`] to [`QueryBuilder::query`] for
+//! anything else.
 //!
 //! | Route | Keys keripy writes, in order |
 //! |---|---|
@@ -23,8 +19,7 @@
 //! | `ksn` | `s`, `fn`, `i`, `src` |
 //! | `mbx` | `pre`, `topics` (topic to next index), `i`, `src` |
 //!
-//! Nothing here verifies the signature or answers the query. The reader establishes what is being
-//! asked; the actor holding a log decides what to say.
+//! Nothing here verifies the signature or answers the query.
 
 use keri_cesr::crypto::digest::DigestAlgorithm;
 use keri_cesr::number::CesrNumber;
@@ -65,11 +60,9 @@ pub const ANCHOR_KEY: &str = "a";
 /// Query-block key carrying mailbox topics and the next index wanted for each.
 pub const TOPICS_KEY: &str = "topics";
 
-/// The typed query block: what keripy's askers write, and what its `processQuery` reads.
+/// The typed query block, as keripy's askers write it and `processQuery` reads it.
 ///
-/// The identifier and source are required on every route. The rest are optional and written only
-/// when set, in keripy's order: sequence floor, first-seen floor, anchor, topics, then identifier
-/// and source.
+/// Identifier and source are required; the rest are written only when set, in keripy's order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct QueryArguments {
     identifier: IdentifierPrefix,
@@ -162,9 +155,9 @@ impl QueryArguments {
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::MissingQueryKey`] when `i` or `src` is absent or not text,
-    /// [`EventError::UnexpectedFieldShape`] when a known key has the wrong shape, and layered
-    /// [`EventError::Prefix`] or [`EventError::Cesr`] failures for malformed values.
+    /// [`EventError::MissingQueryKey`] if `i` or `src` is absent or not text;
+    /// [`EventError::UnexpectedFieldShape`] if a known key has the wrong shape;
+    /// [`EventError::Prefix`] / [`EventError::Cesr`] for malformed values.
     pub fn from_sad(block: &Sad) -> Result<Self, EventError> {
         let identifier = required_prefix(block, IDENTIFIER_KEY)?;
         let source = required_prefix(block, SOURCE_KEY)?;
@@ -186,8 +179,7 @@ impl QueryArguments {
     ///
     /// # Errors
     ///
-    /// Returns layered [`EventError::Prefix`] or [`EventError::Sad`] failures when a value cannot
-    /// be encoded.
+    /// [`EventError::Prefix`] / [`EventError::Sad`] if a value cannot be encoded.
     pub fn into_sad(self) -> Result<Sad, EventError> {
         let mut block = Sad::new();
         let mut insert = |label: &str, value: SadValue| -> Result<(), EventError> {
@@ -255,17 +247,14 @@ pub struct QueryMessage {
 impl QueryMessage {
     /// Reads the query a parsed message carries, verifying its SAID.
     ///
-    /// The message must be a `qry` with exactly the seven query fields in protocol order, as
-    /// keripy's `SerderKERI` requires, and its `d` must be the digest of its own bytes, which
-    /// keripy also checks on the way in.
+    /// Requires exactly the seven query fields in order, as keripy's `SerderKERI` does.
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::UnexpectedKind`] when the message is not a query,
-    /// [`EventError::UnexpectedFieldLayout`] when its fields are not exactly the query's,
-    /// [`EventError::UnexpectedFieldShape`] when a field has the wrong shape,
-    /// [`EventError::Timestamp`] for a malformed `dt`, and layered [`EventError::Said`] failures
-    /// when `d` is malformed or does not match the message.
+    /// [`EventError::UnexpectedKind`] if not a `qry`; [`EventError::UnexpectedFieldLayout`] if the
+    /// fields differ; [`EventError::UnexpectedFieldShape`] for a wrongly shaped field;
+    /// [`EventError::Timestamp`] for a malformed `dt`; [`EventError::Said`] if `d` is malformed or
+    /// does not match.
     pub fn from_serialized(serialized: SerializedEvent) -> Result<Self, EventError> {
         let kind = serialized.sad().get_text(KIND_LABEL).unwrap_or_default();
         if kind != EventKind::Query.as_str() {
@@ -362,7 +351,7 @@ impl QueryMessage {
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`QueryArguments::from_sad`].
+    /// As [`QueryArguments::from_sad`].
     pub fn arguments(&self) -> Result<QueryArguments, EventError> {
         QueryArguments::from_sad(self.query())
     }
@@ -404,8 +393,7 @@ pub struct QueryBuilder {
 impl QueryBuilder {
     /// Starts a query of `route`, stamped at `timestamp`.
     ///
-    /// The timestamp is required for the same reason as on a reply: reading the system clock
-    /// would make the message and its SAID depend on when it was built.
+    /// The timestamp is explicit so the SAID does not depend on the system clock.
     #[must_use]
     pub fn new(route: impl Into<String>, timestamp: Timestamp) -> Self {
         Self {
@@ -434,9 +422,9 @@ impl QueryBuilder {
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::RouteTooLong`] for either route above [`MAX_ROUTE_BYTES`], and
-    /// layered [`EventError::Said`], [`EventError::Sad`] or [`EventError::Serialization`]
-    /// failures when the block cannot be encoded.
+    /// [`EventError::RouteTooLong`] if either route exceeds [`MAX_ROUTE_BYTES`];
+    /// [`EventError::Said`] / [`EventError::Sad`] / [`EventError::Serialization`] if encoding
+    /// fails.
     pub fn build(self) -> Result<QueryMessage, EventError> {
         for route in [&self.route, &self.reply_route] {
             if route.len() > MAX_ROUTE_BYTES {

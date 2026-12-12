@@ -1,13 +1,8 @@
 //! Message timestamps.
 //!
-//! Reply messages carry a `dt` field holding an ISO-8601 datetime with microsecond precision and
-//! an explicit UTC offset, for example `2021-06-27T21:26:21.233257+00:00`. An unchecked string
-//! would let a typo silently become part of the message a SAID commits to.
-//!
-//! [`Timestamp`] validates the shape, and a caller always supplies it: reading the clock
-//! inside a protocol crate would make event construction non-deterministic and untestable. An
-//! application that wants "now" formats it with whatever time library it already uses and parses
-//! the result here.
+//! The `dt` field: ISO-8601 with microseconds and an explicit offset, e.g.
+//! `2021-06-27T21:26:21.233257+00:00`. Callers supply it; this crate never reads the clock, so
+//! event construction stays deterministic.
 
 use core::fmt;
 use std::error::Error;
@@ -18,9 +13,8 @@ const TIMESTAMP_LENGTH: usize = 32;
 
 /// One validated message timestamp.
 ///
-/// The canonical form is `YYYY-MM-DDThh:mm:ss.ffffff±hh:mm`, exactly
-/// [`Timestamp::LENGTH`] ASCII bytes. This is the form the reference emits: the fractional
-/// part is always six digits and the offset always explicit.
+/// Canonical form `YYYY-MM-DDThh:mm:ss.ffffff±hh:mm` ([`Timestamp::LENGTH`] bytes), as the
+/// reference emits it.
 ///
 /// ```
 /// use keri_protocol::event::timestamp::Timestamp;
@@ -58,17 +52,14 @@ impl Timestamp {
 
     /// Parses and validates one canonical timestamp.
     ///
-    /// Every component is range-checked. Calendar validity is deliberately *not* checked — a
-    /// 31st of February parses — because the protocol treats this field as an opaque stamp, no
-    /// upstream implementation validates it, and doing so would mean adding a calendar dependency
-    /// to a crate that never performs date arithmetic.
+    /// Components are range-checked, but calendar validity is not (February 31st parses): the
+    /// field is opaque and no upstream implementation checks it.
     ///
     /// # Errors
     ///
-    /// Returns [`TimestampError::InvalidLength`] unless the input is exactly [`Self::LENGTH`]
-    /// bytes, [`TimestampError::InvalidSeparator`] when a separator is not where the format puts
-    /// it, [`TimestampError::NotADigit`] for a non-digit in a numeric field, and
-    /// [`TimestampError::ComponentOutOfRange`] when a component is outside its calendar range.
+    /// [`TimestampError::InvalidLength`] unless exactly [`Self::LENGTH`] bytes;
+    /// [`TimestampError::InvalidSeparator`]; [`TimestampError::NotADigit`];
+    /// [`TimestampError::ComponentOutOfRange`].
     pub fn parse(input: &str) -> Result<Self, TimestampError> {
         let &[
             y0,
@@ -127,7 +118,7 @@ impl Timestamp {
             });
         }
 
-        // The year is range-free -- any four digits are a valid year -- but still has to be digits.
+        // Any four-digit year is valid.
         number(&[y0, y1, y2, y3])?;
         let month = number(&[mo0, mo1])?;
         let day = number(&[d0, d1])?;
@@ -143,7 +134,7 @@ impl Timestamp {
             (day, 1..=31, "day"),
             (hour, 0..=23, "hour"),
             (minute, 0..=59, "minute"),
-            // A leap second is a legitimate value, so 60 is allowed.
+            // Leap second.
             (second, 0..=60, "second"),
             (offset_hour, 0..=23, "offset hour"),
             (offset_minute, 0..=59, "offset minute"),
@@ -161,7 +152,7 @@ impl Timestamp {
 fn number(digits: &[u8]) -> Result<u32, TimestampError> {
     digits.iter().try_fold(0_u32, |value, byte| {
         if byte.is_ascii_digit() {
-            // Every field is at most six digits, so this cannot overflow.
+            // At most six digits: no overflow.
             Ok(value * 10 + u32::from(byte - b'0'))
         } else {
             Err(TimestampError::NotADigit)
@@ -258,13 +249,11 @@ mod tests {
 
     #[test]
     fn the_shape_the_reference_emits_is_accepted() -> Result<(), TimestampError> {
-        // The fraction is always six digits and the offset always explicit.
         for text in [
             "2026-08-19T11:09:42.076000+00:00",
             "2020-08-22T17:50:12.988921+00:00",
             "1970-01-01T00:00:00.000000+00:00",
             "9999-12-31T23:59:60.999999+00:00",
-            // A non-UTC offset is legitimate.
             "2021-06-27T21:26:21.233257-05:00",
             "2021-06-27T21:26:21.233257+05:30",
         ] {
@@ -333,8 +322,6 @@ mod tests {
 
     #[test]
     fn calendar_validity_is_deliberately_unchecked() -> Result<(), TimestampError> {
-        // No upstream implementation checks this, and the protocol treats the field as opaque, so
-        // range checking is where validation stops.
         assert_eq!(
             Timestamp::parse("2021-02-31T00:00:00.000000+00:00")?.as_str(),
             "2021-02-31T00:00:00.000000+00:00"
@@ -344,7 +331,7 @@ mod tests {
 
     #[test]
     fn multi_byte_input_stays_safe() {
-        // A multi-byte character makes the byte length wrong, so parsing never splits one.
+        // A multi-byte character fails the length check, so is never split.
         assert!(matches!(
             Timestamp::parse("2021-06-27T21:26:21.233257+00:0é"),
             Err(TimestampError::InvalidLength { length: 33 })

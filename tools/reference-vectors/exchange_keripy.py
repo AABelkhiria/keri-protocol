@@ -1,16 +1,15 @@
 """Generates and checks exchange-message reading vectors from the pinned keripy.
 
-``fixtures/exchange/v1.json`` pins how an ``exn`` is *built*, against signify-ts. This fixture pins
-how one is *read*: every case is a signed ``exn`` built with keripy's ``exchange``, parsed by
-keripy's ``Parser`` into a real ``Exchanger``, and then split back into its embedded messages with
-``cloneMessage``. keripy is pinned in ``pyproject.toml`` and ``uv.lock`` beside this file; run from
-the repository root:
+``fixtures/exchange/v1.json`` pins how an ``exn`` is *built*; this fixture pins how one is *read*:
+each case is a signed ``exn`` built with keripy's ``exchange``, parsed into an ``Exchanger``, and
+split back into its embeds with ``cloneMessage``. keripy is pinned in ``pyproject.toml`` and
+``uv.lock`` beside this file; run from the repository root:
 
     uv sync --locked --project tools/reference-vectors
     DYLD_LIBRARY_PATH=/opt/homebrew/lib uv run --project tools/reference-vectors \\
         python tools/reference-vectors/exchange_keripy.py --write   # or --check
 
-``DYLD_LIBRARY_PATH`` is only needed where pysodium cannot find libsodium on its own.
+``DYLD_LIBRARY_PATH`` is only needed if pysodium cannot find libsodium.
 """
 
 import json

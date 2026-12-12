@@ -1,8 +1,5 @@
-//! Exact reply-acceptance decisions recorded from the pinned keripy reference.
-//!
-//! The pinned signify-ts reference never decides whether a reply replaces an older one, so the
-//! decision is verified against keripy's `Revery.acceptReply` run over real identifiers. See
-//! `fixtures/acceptance-keripy/README.md`.
+//! Exact reply-acceptance decisions recorded from keripy's `Revery.acceptReply`, since signify-ts
+//! has no equivalent. See `fixtures/acceptance-keripy/README.md`.
 
 use std::error::Error;
 

@@ -1,9 +1,5 @@
-//! Microbenchmarks for core key-event construction.
-//!
-//! An edge signer builds one event per identifier operation, and every one of them derives a
-//! digest over the serialized event. Inception is measured in both prefix derivations because a
-//! basic prefix skips the digest entirely, and rotation and interaction are measured because they
-//! are the operations a long-lived identifier repeats.
+//! Microbenchmarks for core key-event construction. Inception is measured with both prefix
+//! derivations because a basic prefix skips the digest.
 
 use std::hint::black_box;
 
@@ -105,8 +101,7 @@ fn benchmark_eventing(criterion: &mut Criterion) {
         bencher.iter(|| ample(black_box(64), None, AmpleMode::Weak));
     });
 
-    // A reply is built once per endpoint authorisation and its timestamp is parsed from whatever
-    // the caller's time library produced, so both are on the path of every such operation.
+    // Every endpoint authorisation builds a reply and parses its timestamp.
     if let Ok(stamp) = Timestamp::parse(STAMP) {
         criterion.bench_function("reply_end_role", |bencher| {
             bencher.iter(|| {
@@ -128,8 +123,7 @@ fn benchmark_eventing(criterion: &mut Criterion) {
     benchmark_exchange(criterion, &root);
 }
 
-/// Every multisig step and every IPEX step is one exchange message, and a grant carries three
-/// embeds whose SAIDs are derived over the whole block.
+/// Exchange messages; a grant carries three embeds whose SAIDs cover the whole block.
 fn benchmark_exchange(criterion: &mut Criterion, root: &KeyEvent) {
     let (Ok(sender), Ok(recipient), Ok(stamp), Ok(embedded)) = (
         IdentifierPrefix::from_qb64(BENCH_IDENTIFIER),
@@ -175,7 +169,7 @@ fn benchmark_exchange(criterion: &mut Criterion, root: &KeyEvent) {
     });
 }
 
-/// Every message a controller sends is composed once with its signatures attached.
+/// Composing a message with its signatures attached.
 fn benchmark_attachments(criterion: &mut Criterion, root: &KeyEvent) {
     if let (Ok(event), Ok(signature)) = (
         SerializedEvent::parse(root.raw()),
@@ -229,8 +223,7 @@ fn benchmark_attachments(criterion: &mut Criterion, root: &KeyEvent) {
     }
 }
 
-/// A witness builds one receipt per event it receives; the message is small and carries no
-/// digest of its own, so this measures serialization alone.
+/// Receipts carry no digest of their own, so this measures serialization alone.
 fn benchmark_receipt(criterion: &mut Criterion) {
     let (Ok(identifier), Ok(said)) = (
         IdentifierPrefix::from_qb64(BENCH_IDENTIFIER),
@@ -243,8 +236,7 @@ fn benchmark_receipt(criterion: &mut Criterion) {
     });
 }
 
-/// A watcher builds one query per witness per poll; the message carries a SAID, so this measures
-/// the block composition plus one digest.
+/// Queries: block composition plus one digest.
 fn benchmark_query(criterion: &mut Criterion) {
     let (Ok(identifier), Ok(witness), Ok(stamp)) = (
         IdentifierPrefix::from_qb64(BENCH_IDENTIFIER),
@@ -264,7 +256,7 @@ fn benchmark_query(criterion: &mut Criterion) {
     });
 }
 
-/// A watcher reads one key state per witness per poll and writes one per answer.
+/// Key-state reading and writing.
 fn benchmark_key_state(criterion: &mut Criterion) {
     let (Ok(identifier), Ok(said), Ok(stamp), Ok(key), Ok(witness)) = (
         IdentifierPrefix::from_qb64(BENCH_IDENTIFIER),
