@@ -40,26 +40,20 @@ other two combinations are expressible too.
 
 ## Reference defects recorded as safe Rust divergences
 
-- **The witness and receipt paths cannot be reached at all.** Both guard with
-  `!(verfer.code in NonTransDex)`. The `in` operator tests an object's *property keys* — which are
-  names like `Ed25519N` — not its values, which are the codes `B`, `1AAA`, `1AAC`, `1AAI`. The
-  fixture records `"B" in NonTransDex` as `false`, so the guard is true for every code and any
-  signature carrying a verifier is rejected as "transferable" whether it is or not. A `Signer`
-  always attaches one. The fixture records all three attempts throwing, **including the one with a
-  genuinely non-transferable key**. Both paths also write `ControllerIdxSigs` rather than the
-  witness or receipt-couple counter, so anything that did get through would be misparsed by a peer
-  as controller signatures. With no reachable reference behavior there was
-  nothing to verify a Rust encoding of witness-signature and non-transferable-receipt-couple groups
-  against, so both group kinds are verified against the pinned keripy reference instead; see
+- **The witness and receipt paths cannot be reached.** Both guard with
+  `!(verfer.code in NonTransDex)`, but `in` tests property *keys* (names like `Ed25519N`), not the
+  code values `B`, `1AAA`, `1AAC`, `1AAI`. The fixture records `"B" in NonTransDex` as `false`, so
+  any signature carrying a verifier, which a `Signer` always attaches, is rejected as transferable:
+  all three attempts throw, **including the one with a genuinely non-transferable key**. Both paths
+  also write `ControllerIdxSigs` instead of the witness or receipt-couple counter, so a peer would
+  misparse anything that got through. Both group kinds are verified against keripy instead; see
   `fixtures/attachment-keripy/`.
 - **Seal sequence numbers are read as decimal.** The seal's `s` field is parsed with `parseInt`,
-  but KERI sequence numbers are hexadecimal. The fixture records the consequences: hex `a` — ten —
-  becomes `NaN` and encodes **identically to zero**, and hex `10` — sixteen — encodes as ten. A
-  seal built this way silently references the wrong event, which is exactly the binding a
-  signature depends on. Rust's seal takes a typed sequence number, so no text parsing happens.
-- **An unknown seal tag is silently dropped.** The tag is compared against two string literals and
-  anything else falls through, so a misspelled tag produces a message with no seal rather than an
-  error. The fixture records the resulting attachments starting at `-AAB` with no `-FAB` group.
-  Rust's seal is an enum, so an unknown variant cannot be expressed.
+  but KERI sequence numbers are hexadecimal: hex `a` (ten) becomes `NaN` and encodes **identically
+  to zero**, and hex `10` (sixteen) encodes as ten, so the seal silently references the wrong
+  event. Rust's seal takes a typed sequence number.
+- **An unknown seal tag is silently dropped.** Anything but the two known tags falls through, so a
+  misspelled tag yields a message with no seal; the fixture records attachments starting at `-AAB`
+  with no `-FAB` group. Rust's seal is an enum.
 
 Rust tests consume the checked-in fixture and require neither Node nor network access.

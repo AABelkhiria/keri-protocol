@@ -1,20 +1,12 @@
 //! Autonomic identifier prefixes.
 //!
-//! A KERI identifier *is* its prefix, and the prefix is derived from the inception event itself.
-//! Two families exist in the pinned reference:
+//! - **Basic**: the controller's Ed25519 public key, transferable (`D`) or non-transferable (`B`).
+//!   A non-transferable inception event must carry no next-key digests, backers, or anchors.
+//! - **Self-addressing**: a BLAKE3-256 digest of the inception event (`E`), computed with both the
+//!   identifier and SAID fields dummied, as in [`crate::said`].
 //!
-//! - **Basic**: the controller's Ed25519 public key is the identifier, in either the transferable
-//!   (`D`) or non-transferable (`B`) form. A non-transferable identifier can never rotate, so its
-//!   inception event must carry no next-key digests, backers, or anchors.
-//! - **Self-addressing**: a BLAKE3-256 digest of the inception event (`E`). Derivation replaces
-//!   both the identifier field and the SAID field with a placeholder exactly as wide as the
-//!   identifier that will replace them, sizes the version string with the placeholders in place,
-//!   serializes, and hashes the result — the same trick [`crate::said`] uses, applied to two
-//!   fields at once so the finished event commits to itself.
-//!
-//! This module ports `src/keri/core/prefixer.ts`. Derivation and verification gate on the event
-//! kind, a key's code must match the derivation asked for, and verification re-derives from
-//! borrowed data, so every derivation check applies and the caller's event is untouched.
+//! Mirrors signify-ts `prefixer.ts`. Verification re-derives from borrowed data, so every
+//! derivation check applies and the caller's event is untouched.
 
 use core::fmt;
 use std::error::Error;
@@ -33,22 +25,16 @@ use crate::serialization::{
     SerializedEvent,
 };
 
-/// Field label listing an inception event's backers (witnesses); the reference's `b`.
+/// Inception event backers (witnesses) field label.
 const BACKERS_LABEL: &str = "b";
 
-/// Field label carrying an inception event's anchored data; the reference's `a`.
+/// Inception event anchors field label.
 const ANCHORS_LABEL: &str = "a";
 
-/// How an identifier prefix is derived from its inception event.
-///
-/// Each variant corresponds to exactly one CESR derivation code, and only these three are
-/// supported by the pinned reference.
+/// How an identifier prefix is derived from its inception event; one CESR code per variant.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum PrefixDerivation {
-    /// Basic non-transferable Ed25519 public key (`B`).
-    ///
-    /// The identifier can never rotate, so the inception event must carry no next-key digests,
-    /// backers, or anchors.
+    /// Basic non-transferable Ed25519 public key (`B`); can never rotate.
     Ed25519NonTransferable,
     /// Basic transferable Ed25519 public key (`D`).
     Ed25519,
@@ -70,30 +56,25 @@ impl PrefixDerivation {
         }
     }
 
-    /// Whether the prefix is a digest of the inception event rather than a public key.
+    /// Whether the prefix is a digest of the inception event (`Matter.digestive`).
     ///
-    /// This is the reference's `Matter.digestive`, restricted to prefix codes. Delegated inception
-    /// requires it, because a delegated identifier must commit to its delegator.
+    /// Delegated inception requires it, so the identifier commits to its delegator.
     #[must_use]
     pub const fn is_digestive(self) -> bool {
         matches!(self, Self::Blake3_256)
     }
 
-    /// Whether an identifier derived this way may rotate its keys.
-    ///
-    /// This is the reference's `Matter.transferable`: every prefix code except the explicitly
-    /// non-transferable ones.
+    /// Whether an identifier derived this way may rotate its keys (`Matter.transferable`).
     #[must_use]
     pub const fn is_transferable(self) -> bool {
         !matches!(self, Self::Ed25519NonTransferable)
     }
 
-    /// Selects the derivation identified by a CESR derivation code.
+    /// Selects the derivation for a CESR derivation code.
     ///
     /// # Errors
     ///
-    /// Returns [`PrefixError::UnsupportedCode`] for any code outside the three the pinned
-    /// reference implements.
+    /// [`PrefixError::UnsupportedCode`] for any other code.
     pub fn from_code(code: DerivationCode) -> Result<Self, PrefixError> {
         Self::ALL
             .into_iter()
@@ -102,22 +83,20 @@ impl PrefixDerivation {
     }
 }
 
-/// A basic prefix: the controller's public key *is* the identifier.
+/// A basic prefix: the controller's public key is the identifier.
 ///
-/// The inner key is private because only Ed25519 keys may form a prefix in the pinned reference;
-/// [`Self::new`] rejects anything else.
+/// Only Ed25519 keys may form one, so the key is private and [`Self::new`] checks it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BasicPrefix {
     key: VerificationKey,
 }
 
 impl BasicPrefix {
-    /// Wraps a verification key that is usable as an identifier prefix.
+    /// Wraps a verification key usable as an identifier prefix.
     ///
     /// # Errors
     ///
-    /// Returns [`PrefixError::UnsupportedCode`] for a key whose code is not `B` or `D`; the pinned
-    /// reference supports no ECDSA basic prefix.
+    /// [`PrefixError::UnsupportedCode`] if the key's code is not `B` or `D` (no ECDSA prefixes).
     pub fn new(key: VerificationKey) -> Result<Self, PrefixError> {
         PrefixDerivation::from_code(key.code()).and_then(|derivation| {
             if derivation.is_digestive() {
@@ -189,9 +168,8 @@ impl BasicPrefix {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[expect(
     clippy::large_enum_variant,
-    reason = "a verification key carries a decompressed curve point, so the basic variant is \
-              inherently larger than a digest; boxing it would add a heap allocation to every \
-              identifier for no benefit, since prefixes are short-lived values passed by reference"
+    reason = "a verification key holds a decompressed curve point; boxing would add a heap \
+              allocation to every short-lived prefix"
 )]
 pub enum IdentifierPrefix {
     /// The controller's public key is the identifier.
@@ -203,33 +181,27 @@ pub enum IdentifierPrefix {
 /// Which commitments [`IdentifierPrefix::verify`] checks beyond the derivation itself.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum PrefixVerification {
-    /// Requires the event's identifier field to claim this prefix.
-    ///
-    /// This is the default and the right policy for anything received from a peer.
+    /// Also requires the event's identifier field to claim this prefix; use for peer data.
     #[default]
     Strict,
-    /// Checks only that this prefix derives from the event, ignoring what the event claims.
-    ///
-    /// Useful while building an event, before its identifier field has been filled in.
+    /// Checks only the derivation; for events whose identifier field is not yet filled in.
     DerivationOnly,
 }
 
 impl IdentifierPrefix {
     /// Derives an identifier prefix from inception data.
     ///
-    /// For [`PrefixDerivation::Blake3_256`] the event must carry a version string as its first
-    /// field and an event kind of `icp`, `dip`, or `vcp`. For the basic derivations the event must
-    /// carry exactly one verification key whose code matches the requested derivation.
+    /// Self-addressing derivation needs a leading version string and kind `icp`, `dip`, or `vcp`;
+    /// basic derivation needs exactly one key whose code matches `derivation`.
     ///
     /// # Errors
     ///
-    /// Returns [`PrefixError::MissingKeysField`], [`PrefixError::InvalidKeysField`],
-    /// [`PrefixError::KeyCount`], or [`PrefixError::KeyCodeMismatch`] for unusable basic key
-    /// material; [`PrefixError::NonTransferableFieldNotEmpty`] when a non-transferable inception
-    /// event carries rotation, backer, or anchor content; [`PrefixError::MissingEventKind`],
-    /// [`PrefixError::EventKind`], or [`PrefixError::NonInceptingEventKind`] when the event kind
-    /// cannot support self-addressing derivation; and layered [`PrefixError::Sad`],
-    /// [`PrefixError::Serialization`], or [`PrefixError::Crypto`] failures otherwise.
+    /// [`PrefixError::MissingKeysField`], [`PrefixError::InvalidKeysField`],
+    /// [`PrefixError::KeyCount`] or [`PrefixError::KeyCodeMismatch`] for unusable keys;
+    /// [`PrefixError::NonTransferableFieldNotEmpty`] for non-transferable rotation, backer or
+    /// anchor content; [`PrefixError::MissingEventKind`], [`PrefixError::EventKind`] or
+    /// [`PrefixError::NonInceptingEventKind`] for an unusable kind; [`PrefixError::Sad`],
+    /// [`PrefixError::Serialization`] or [`PrefixError::Crypto`] otherwise.
     pub fn derive(sad: &Sad, derivation: PrefixDerivation) -> Result<Self, PrefixError> {
         match derivation {
             PrefixDerivation::Ed25519NonTransferable => {
@@ -257,17 +229,13 @@ impl IdentifierPrefix {
         }
     }
 
-    /// Re-derives this prefix from `sad` and checks that the result is this prefix.
-    ///
-    /// Because verification re-derives, every invariant [`Self::derive`] enforces is enforced here
-    /// too.
+    /// Re-derives this prefix from `sad` and checks it matches.
     ///
     /// # Errors
     ///
-    /// Returns [`PrefixError::PrefixMismatch`] when the event derives a different prefix,
-    /// [`PrefixError::MissingIdentifierField`] or [`PrefixError::IdentifierFieldMismatch`] when
-    /// [`PrefixVerification::Strict`] is requested and the event does not claim this prefix, and
-    /// the derivation failures listed on [`Self::derive`].
+    /// [`PrefixError::PrefixMismatch`] if `sad` derives a different prefix;
+    /// [`PrefixError::MissingIdentifierField`] or [`PrefixError::IdentifierFieldMismatch`] if
+    /// [`PrefixVerification::Strict`] and `sad` does not claim it; else as [`Self::derive`].
     pub fn verify(&self, sad: &Sad, policy: PrefixVerification) -> Result<(), PrefixError> {
         let derived = Self::derive(sad, self.derivation())?;
         if &derived != self {
@@ -284,7 +252,7 @@ impl IdentifierPrefix {
         Ok(())
     }
 
-    /// Returns the derivation that produced, and that verifies, this prefix.
+    /// Returns the derivation that produced this prefix.
     #[must_use]
     pub const fn derivation(&self) -> PrefixDerivation {
         match self {
@@ -302,14 +270,13 @@ impl IdentifierPrefix {
         self.derivation().code()
     }
 
-    /// Whether this identifier may rotate its keys; the reference's `Matter.transferable`.
+    /// Whether this identifier may rotate its keys (`Matter.transferable`).
     #[must_use]
     pub const fn is_transferable(&self) -> bool {
         self.derivation().is_transferable()
     }
 
-    /// Whether this identifier is a digest of its inception event; the reference's
-    /// `Matter.digestive`.
+    /// Whether this identifier is a digest of its inception event (`Matter.digestive`).
     #[must_use]
     pub const fn is_digestive(&self) -> bool {
         self.derivation().is_digestive()
@@ -319,8 +286,7 @@ impl IdentifierPrefix {
     ///
     /// # Errors
     ///
-    /// Returns a layered [`PrefixError::Crypto`] if the shared code table is internally
-    /// inconsistent.
+    /// [`PrefixError::Crypto`] if the code table is inconsistent.
     pub fn qb64(&self) -> Result<String, PrefixError> {
         match self {
             Self::Basic(basic) => basic.key.qb64().map_err(PrefixError::crypto),
@@ -332,9 +298,8 @@ impl IdentifierPrefix {
     ///
     /// # Errors
     ///
-    /// Returns [`PrefixError::UnsupportedCode`] for material that is not a prefix code, a layered
-    /// [`PrefixError::Cesr`] for an unreadable code, and a layered [`PrefixError::Crypto`] for
-    /// malformed or trailing material.
+    /// [`PrefixError::UnsupportedCode`] for a non-prefix code; [`PrefixError::Cesr`] for an
+    /// unreadable code; [`PrefixError::Crypto`] for malformed or trailing material.
     pub fn from_qb64(input: &str) -> Result<Self, PrefixError> {
         match PrefixDerivation::from_code(leading_code(input)?)? {
             PrefixDerivation::Ed25519 | PrefixDerivation::Ed25519NonTransferable => {
@@ -432,11 +397,9 @@ fn single_verification_key(sad: &Sad, expected: DerivationCode) -> Result<Verifi
     }
 }
 
-/// Returns whether a field is absent, an empty list, or empty text.
+/// Returns whether a field is absent, an empty list, or empty text (the reference test uses `""`).
 ///
-/// Both the empty list an inception event normally carries and the empty string the pinned unit
-/// test uses count as empty. Any other value — a nested block, a number, `null` — is non-empty:
-/// content that cannot be interpreted is not ignored.
+/// Any other value, including `null`, is non-empty so uninterpretable content is not ignored.
 fn is_empty_field(sad: &Sad, label: &str) -> bool {
     match sad.get(label) {
         None => true,
@@ -455,9 +418,7 @@ fn self_addressing_preimage(sad: &Sad) -> Result<Vec<u8>, PrefixError> {
         other => return Err(PrefixError::NonInceptingEventKind { found: other }),
     }
 
-    // Both the identifier and the SAID commit to the finished event, so both are replaced by a
-    // placeholder of exactly the width their qualified encoding will occupy. Substituting the real
-    // prefix afterwards cannot change any byte count.
+    // Placeholders are exactly prefix-width, so substituting the real prefix keeps byte counts.
     let placeholder: String = core::iter::repeat_n(DUMMY_CHARACTER, PLACEHOLDER_WIDTH).collect();
     let mut dummied = sad.clone();
     for label in [IDENTIFIER_LABEL, SAID_LABEL] {
@@ -465,9 +426,8 @@ fn self_addressing_preimage(sad: &Sad) -> Result<Vec<u8>, PrefixError> {
         let result = if dummied.contains(label) {
             dummied.replace_existing(label, value)
         } else {
-            // The reference appends an absent field at the end of the event, and the pinned unit
-            // test's inception data has no SAID field at all. Matching that placement is what makes
-            // its expected prefix reproducible; keripy places it identically.
+            // The reference (and keripy) appends an absent field; the reference test has no SAID
+            // field, so its expected prefix depends on this placement.
             dummied.insert(label, value)
         };
         result.map_err(PrefixError::sad)?;
@@ -478,7 +438,7 @@ fn self_addressing_preimage(sad: &Sad) -> Result<Vec<u8>, PrefixError> {
         .map_err(PrefixError::serialization)
 }
 
-/// Encoded width of a self-addressing prefix, and therefore of its placeholder.
+/// Encoded width of a self-addressing prefix and its placeholder.
 const PLACEHOLDER_WIDTH: usize = 44;
 
 /// Stable identifier-prefix failures.
@@ -640,15 +600,13 @@ impl Error for PrefixError {
 mod tests {
     use super::*;
 
-    /// The transferable key from the pinned `test/core/prefixer.test.ts`.
+    /// Key from signify-ts `prefixer.test.ts`.
     const PINNED_KEY: &str = "DKxy2sgzfplyr-tgwIxS19f2OchFHtLwPWD3v4oYimBx";
-    /// The same key material in non-transferable form.
     const PINNED_KEY_NONTRANSFERABLE: &str = "BKxy2sgzfplyr-tgwIxS19f2OchFHtLwPWD3v4oYimBx";
-    /// The self-addressing prefix the pinned unit test asserts.
+    /// Self-addressing prefix the reference test asserts.
     const PINNED_PREFIX: &str = "ELEjyRTtmfyp4VpTBTkv_b6KONMS1V8-EW-aGJ5P_QMo";
 
-    /// The exact inception data from the pinned `test/core/prefixer.test.ts`, which carries no
-    /// SAID field.
+    /// Inception data from `prefixer.test.ts` (no SAID field).
     fn pinned_inception(key: &str) -> Result<Sad, SadError> {
         let mut sad = Sad::new();
         sad.insert("v", SadValue::text("KERI10JSON000000_"))?;
@@ -878,8 +836,7 @@ mod tests {
             Err(PrefixError::IdentifierFieldMismatch)
         ));
 
-        // Once the event claims it, strict verification succeeds. Substituting the prefix for the
-        // placeholder cannot change any byte count, so the digest is unchanged.
+        // Once the event claims it, strict verification succeeds.
         let completed = with_field(&inception, "i", &SadValue::text(prefix.qb64()?))?;
         prefix.verify(&completed, PrefixVerification::Strict)?;
         assert_eq!(PrefixVerification::default(), PrefixVerification::Strict);
@@ -967,8 +924,7 @@ mod tests {
 
     #[test]
     fn non_prefix_material_is_rejected() {
-        // A digest code that is not BLAKE3-256, a seed, a signature, and a P-256 key are all valid
-        // CESR material and none of them can be an identifier.
+        // Valid CESR material that cannot be an identifier.
         for text in [
             "HLEjyRTtmfyp4VpTBTkv_b6KONMS1V8-EW-aGJ5P_QMo",
             "AKxy2sgzfplyr-tgwIxS19f2OchFHtLwPWD3v4oYimBx",
@@ -992,8 +948,7 @@ mod tests {
 
     #[test]
     fn a_basic_prefix_cannot_wrap_a_digest_code() -> Result<(), Box<dyn Error>> {
-        // `BasicPrefix` only ever holds a verification key, so the digestive rejection is
-        // unreachable through `new`; the derivation table is the guard that keeps it that way.
+        // The digestive rejection in `BasicPrefix::new` is unreachable; this table is the guard.
         assert!(matches!(
             PrefixDerivation::from_code(DerivationCode::SHA3_256),
             Err(PrefixError::UnsupportedCode { code: "H" })

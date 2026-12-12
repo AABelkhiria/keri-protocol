@@ -1,8 +1,5 @@
-//! Property and invalid-near-miss coverage for deterministic SAD serialization.
-//!
-//! Several properties cross-validate the hand-written codec against `serde_json`, an independent
-//! implementation. That guards the escaping and structure rules without giving `serde_json` any
-//! authority over field order or byte layout, which it does not preserve.
+//! Property and invalid-near-miss coverage for deterministic SAD serialization. `serde_json`
+//! cross-checks escaping and structure only, since it does not preserve field order.
 
 use keri_protocol::serialization::{
     MAX_SAFE_INTEGER, MIN_SAFE_INTEGER, Sad, SadError, SadValue, SerializationError, SerializedEvent,
@@ -68,7 +65,7 @@ proptest! {
         let encoded = sad_value(sad.to_json_bytes())?;
         let parsed = sad_value(Sad::from_json_bytes(&encoded))?;
         prop_assert_eq!(&parsed, &sad);
-        // Encoding is a fixed point, which is what makes a SAID over these bytes stable.
+        // Encoding is a fixed point, so a SAID over these bytes is stable.
         prop_assert_eq!(sad_value(parsed.to_json_bytes())?, encoded);
     }
 

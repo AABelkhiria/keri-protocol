@@ -121,10 +121,8 @@ const cases = [
   prefixCase("both_identifier_fields_absent", bareKed, MtrDex.Blake3_256),
 ];
 
-// 5. Reverse direction. A Rust event builder fills the identifier field -- and, for a digestive
-//    prefix, the SAID field -- with the derived prefix. Feeding those exact completed bytes back
-//    to the reference must reproduce the same prefix, which is what makes the artifact usable by
-//    a peer running the reference implementation.
+// 5. Reverse direction: the completed event, with the identifier (and, for a digestive prefix,
+//    SAID) field filled as a Rust builder fills it, must reproduce the prefix in the reference.
 const completedEvents = cases.map((entry) => {
   const completed = JSON.parse(entry.input_sad_json);
   completed.i = entry.prefix;

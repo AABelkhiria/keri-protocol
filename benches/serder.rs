@@ -1,8 +1,4 @@
 //! Microbenchmarks for deterministic message serialization and hostile-input parsing.
-//!
-//! Every sent message is serialized at least once and every received message is parsed once, both
-//! over attacker-influenced content, so these are the hot paths of any KERI workload. Inputs are
-//! the exact pinned reference messages, so no fixture loading or allocation setup is measured.
 
 use std::hint::black_box;
 
@@ -30,7 +26,7 @@ fn benchmark_serder(criterion: &mut Criterion) {
         bencher.iter(|| Sad::from_json_bytes(black_box(INCEPTION.as_bytes())));
     });
 
-    // One long string, and many short ones: the cost per byte should not grow with the size.
+    // One long string and many short ones: cost per byte should not grow with size.
     for kib in [64_usize, 1024] {
         let long = format!(r#"{{"a":"{}"}}"#, "x".repeat(kib * 1024));
         criterion.bench_function(&format!("sad_parse_one_string_{kib}_kib"), |bencher| {

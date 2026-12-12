@@ -1,4 +1,4 @@
-// The signify-ts commit the generators run against, read from the pinned dependency in package-lock.json.
+// The signify-ts commit pinned in package-lock.json.
 import { readFileSync } from "node:fs";
 
 const lock = JSON.parse(readFileSync(new URL("package-lock.json", import.meta.url), "utf8"));

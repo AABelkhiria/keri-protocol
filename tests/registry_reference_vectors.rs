@@ -207,8 +207,7 @@ fn every_reference_rejection_is_refused_here_too() -> Result<(), Box<dyn Error>>
                     backers: 1
                 })
             ),
-            // The reference's crash on a non-digestive code has no equivalent input: the
-            // derivation here is fixed to the only usable value.
+            // The reference's non-digestive-code crash is unrepresentable here.
             "basic_derivation_code" => true,
             other => return Err(format!("unknown rejection case {other:?}").into()),
         };

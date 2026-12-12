@@ -7,7 +7,7 @@ use keri_protocol::serialization::Sad;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    // Hostile qualified text may only ever produce a typed error or a usable identifier.
+    // Hostile text yields a typed error or a usable identifier.
     if let Ok(text) = core::str::from_utf8(data)
         && let Ok(said) = Said::from_qb64(text)
     {
@@ -16,14 +16,12 @@ fuzz_target!(|data: &[u8]| {
         }
     }
 
-    // Hostile self-addressing data must derive deterministically or fail cleanly, and anything
-    // derived must verify against the data it commits to.
+    // Hostile data derives deterministically or fails cleanly; anything derived verifies.
     if let Ok(sad) = Sad::from_json_bytes(data) {
         if let Ok(computed) = Said::compute(&sad, DigestAlgorithm::Blake3_256, DEFAULT_SAID_LABEL) {
             let said = *computed.said();
 
-            // Strict verification of the completed data is the core invariant: derivation and
-            // verification must agree, or a peer could not check what we produced.
+            // Derivation and strict verification must agree.
             assert!(
                 said.verify(computed.sad(), DEFAULT_SAID_LABEL, SaidVerification::strict())
                     .is_ok(),

@@ -1,13 +1,9 @@
 #![no_main]
 
-//! Fuzzes registry inception over hostile nonces, backers, and thresholds.
-//!
-//! The nonce and every backer are caller- or network-supplied text committed verbatim into the
-//! event, and the threshold interacts with the backer count, so the input bytes drive all three.
-//! The target asserts that nothing panics, that every rejection is a typed [`RegistryError`] with
-//! a non-empty description, and that anything accepted is self-consistent: the event agrees with
-//! its declared size, reparses losslessly, carries its own digest as its identifier in both
-//! fields, and returns the nonce and backers verbatim.
+//! Fuzzes registry inception over hostile nonces, backers, and thresholds. Rejections are typed
+//! [`RegistryError`]s with a non-empty description; accepted events match their declared size,
+//! reparse losslessly, carry their digest in both identifier fields, and keep the nonce and
+//! backers verbatim.
 
 use keri_protocol::prefix::IdentifierPrefix;
 use keri_protocol::registry::{MAX_BACKER_BYTES, MAX_BACKERS, MAX_NONCE_BYTES, RegistryInceptionBuilder};

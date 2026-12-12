@@ -3,6 +3,18 @@
 > Following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
 > and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-12-12
+
+### Added
+
+- `Attachments::essr_payloads` parses ESSR payload groups (`-Z`), previously refused, and
+  `attachment::essr_payload_group` composes one. The big group (`-0Z`) is still refused, as in
+  keripy.
+
+### Fixed
+
+- Update serde_json to 1.0.157 for RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659.
+
 ## [0.2.3] - 2026-12-04
 
 ### Fixed

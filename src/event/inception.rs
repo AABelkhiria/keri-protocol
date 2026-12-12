@@ -1,10 +1,7 @@
 //! Inception and delegated-inception events.
 //!
-//! An inception event creates an identifier: it establishes the first signing keys, commits to the
-//! digests of the next set, names the witnesses, and — because a KERI identifier *is* derived from
-//! its inception event — determines the identifier prefix itself.
-//!
-//! This module ports the `incept` half of `src/keri/core/eventing.ts`.
+//! An inception event creates an identifier, whose prefix is derived from the event itself.
+//! Ports `incept` from `src/keri/core/eventing.ts`.
 
 use keri_cesr::crypto::digest::{Digest, DigestAlgorithm};
 use keri_cesr::crypto::verifier::VerificationKey;
@@ -42,9 +39,6 @@ pub const ANCHORS_LABEL: &str = "a";
 pub const DELEGATOR_LABEL: &str = "di";
 
 /// Builds an inception (`icp`) or delegated-inception (`dip`) event.
-///
-/// The identifier prefix is derived from the event being built, so it is only known once
-/// [`Self::build`] runs.
 ///
 /// ```
 /// use keri_cesr::crypto::verifier::VerificationKey;
@@ -105,9 +99,7 @@ impl InceptionBuilder {
         self
     }
 
-    /// Commits to the digests of the keys this identifier may rotate to.
-    ///
-    /// Leaving this empty abandons the identifier: no rotation will ever be accepted.
+    /// Commits to the next keys' digests; empty abandons the identifier.
     #[must_use]
     pub fn next_key_digests(mut self, digests: Vec<Digest>) -> Self {
         self.next_key_digests = digests;
@@ -128,9 +120,7 @@ impl InceptionBuilder {
         self
     }
 
-    /// Sets how many witness receipts an event needs.
-    ///
-    /// Defaults to [`ample`] of the witness count, and to zero when there are no witnesses.
+    /// Sets how many witness receipts an event needs; defaults to [`ample`] (zero if no witnesses).
     #[must_use]
     pub fn witness_threshold(mut self, threshold: u32) -> Self {
         self.witness_threshold = Some(threshold);
@@ -153,28 +143,22 @@ impl InceptionBuilder {
 
     /// Makes this a delegated inception under the given delegator.
     ///
-    /// A delegated identifier must commit to its delegator, so its prefix has to be
-    /// self-addressing; [`PrefixDerivation::Blake3_256`] is used unless another digestive
-    /// derivation is set explicitly.
+    /// The prefix must be self-addressing; defaults to [`PrefixDerivation::Blake3_256`].
     #[must_use]
     pub fn delegator(mut self, delegator: IdentifierPrefix) -> Self {
         self.delegator = Some(delegator);
         self
     }
 
-    /// Chooses how the identifier prefix is derived.
-    ///
-    /// By default a single key with no delegator becomes a basic prefix — the key *is* the
-    /// identifier — and anything else becomes self-addressing.
+    /// Chooses how the prefix is derived; by default a single undelegated key is the prefix,
+    /// anything else is self-addressing.
     #[must_use]
     pub fn prefix_derivation(mut self, derivation: PrefixDerivation) -> Self {
         self.derivation = Some(derivation);
         self
     }
 
-    /// Chooses how numeric thresholds are written.
-    ///
-    /// Inception defaults to [`ThresholdEncoding::Text`], matching the reference's `intive = false`.
+    /// Chooses how numeric thresholds are written; defaults to [`ThresholdEncoding::Text`].
     #[must_use]
     pub fn threshold_encoding(mut self, encoding: ThresholdEncoding) -> Self {
         self.encoding = encoding;
@@ -185,16 +169,13 @@ impl InceptionBuilder {
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::SigningThresholdIsZero`],
-    /// [`EventError::SigningThresholdExceedsKeys`], or
-    /// [`EventError::NextThresholdExceedsDigests`] for a threshold no key set could satisfy;
-    /// [`EventError::UnrepresentableNextThreshold`] for a threshold combination that cannot be
-    /// written; [`EventError::DuplicateWitness`] and
-    /// [`EventError::InvalidWitnessThreshold`] for an unusable witness set;
-    /// [`EventError::DelegatedPrefixMustBeDigestive`] when a delegated identifier is given a basic
-    /// derivation; and layered failures for material that cannot be encoded.
+    /// [`EventError::SigningThresholdIsZero`], [`EventError::SigningThresholdExceedsKeys`] or
+    /// [`EventError::NextThresholdExceedsDigests`] for an unsatisfiable threshold;
+    /// [`EventError::UnrepresentableNextThreshold`]; [`EventError::DuplicateWitness`] or
+    /// [`EventError::InvalidWitnessThreshold`] for a bad witness set;
+    /// [`EventError::DelegatedPrefixMustBeDigestive`]; layered errors for unencodable material.
     pub fn build(self) -> Result<KeyEvent, EventError> {
-        // Resolved before any field is moved out, because it inspects several of them together.
+        // Before any field is moved out.
         let derivation = self.select_derivation()?;
 
         let signing = match self.signing_threshold {
@@ -259,8 +240,7 @@ impl InceptionBuilder {
 
         let mut completed = replace(&fields, IDENTIFIER_LABEL, &SadValue::Text(prefix_qb64.clone()))?;
         let event_said = if let IdentifierPrefix::SelfAddressing(prefix_said) = &identifier {
-            // A self-addressing identifier is its own event's digest, so the event's SAID field
-            // carries the prefix. Substituting it for the placeholder cannot change any byte count.
+            // The prefix is the event's SAID; same length as the placeholder.
             completed = replace(&completed, SAID_LABEL, &SadValue::Text(prefix_qb64))?;
             *prefix_said
         } else {
@@ -275,13 +255,12 @@ impl InceptionBuilder {
         Ok(KeyEvent::new(serialized, identifier, event_said, kind, 0))
     }
 
-    /// Chooses the prefix derivation, defaulting the way an identifier normally wants it.
+    /// Chooses the prefix derivation, applying defaults.
     fn select_derivation(&self) -> Result<PrefixDerivation, EventError> {
         let derivation = match self.derivation {
             Some(derivation) => derivation,
             None if self.delegator.is_some() => PrefixDerivation::Blake3_256,
             None => match self.keys.as_slice() {
-                // One key and nothing forcing a digest: the key is the identifier.
                 [only] => PrefixDerivation::from_code(only.code()).map_err(EventError::prefix)?,
                 _ => PrefixDerivation::Blake3_256,
             },
@@ -307,10 +286,8 @@ fn threshold_field(threshold: &SigningThreshold, encoding: ThresholdEncoding) ->
 
 /// Renders the next-key threshold for an inception event.
 ///
-/// As in the reference, the *current* threshold decides this field's encoding, which changes the
-/// bytes the identifier commits to: a weighted current threshold makes the next threshold textual
-/// even under integer encoding. Numeric current, weighted next and integer encoding cannot be
-/// combined, and are refused.
+/// As in the reference, the current threshold decides the encoding: weighted current forces text.
+/// Numeric current with weighted next under integer encoding is refused.
 fn next_threshold_field(
     signing: &SigningThreshold,
     next: &SigningThreshold,
@@ -354,7 +331,7 @@ mod tests {
             ["v", "t", "d", "i", "s", "kt", "k", "nt", "n", "bt", "b", "c", "a"]
         );
 
-        // Delegation appends its field at the end, where the reference puts it.
+        // `di` goes last, as in the reference.
         let delegated = InceptionBuilder::new(vec![key(TRANSFERABLE)?])
             .next_key_digests(vec![digest()?])
             .delegator(IdentifierPrefix::from_qb64(
@@ -369,7 +346,6 @@ mod tests {
 
     #[test]
     fn defaults_match_the_reference() -> Result<(), Box<dyn Error>> {
-        // One key, nothing else: a majority of one, no next commitment, no witnesses.
         let event = InceptionBuilder::new(vec![key(TRANSFERABLE)?]).build()?;
         assert_eq!(event.sad().get_text("kt"), Some("1"));
         assert_eq!(event.sad().get_text("nt"), Some("0"));
@@ -378,7 +354,6 @@ mod tests {
         assert_eq!(event.sequence_number(), 0);
         assert_eq!(event.kind(), EventKind::Inception);
 
-        // Three keys default to a two-of-three majority; two digests likewise.
         let event = InceptionBuilder::new(vec![key(TRANSFERABLE)?, key(SECOND)?, key(TRANSFERABLE)?])
             .next_key_digests(vec![digest()?, digest()?])
             .build()?;
@@ -389,7 +364,6 @@ mod tests {
 
     #[test]
     fn the_derivation_defaults_to_what_the_event_can_support() -> Result<(), Box<dyn Error>> {
-        // A single key becomes the identifier itself, in whichever transferability it carries.
         let transferable = InceptionBuilder::new(vec![key(TRANSFERABLE)?]).build()?;
         assert_eq!(transferable.identifier().qb64()?, TRANSFERABLE);
         assert!(transferable.identifier().is_transferable());
@@ -398,7 +372,6 @@ mod tests {
         assert_eq!(non_transferable.identifier().qb64()?, NON_TRANSFERABLE);
         assert!(!non_transferable.identifier().is_transferable());
 
-        // More than one key cannot be a basic prefix, so the event digests itself.
         let multisig = InceptionBuilder::new(vec![key(TRANSFERABLE)?, key(SECOND)?])
             .next_key_digests(vec![digest()?])
             .build()?;
@@ -444,7 +417,6 @@ mod tests {
                 .build(),
             Err(EventError::SigningThresholdExceedsKeys { required: 2, keys: 1 })
         ));
-        // The next threshold is checked against the digests, not the keys.
         assert!(matches!(
             InceptionBuilder::new(vec![key(TRANSFERABLE)?])
                 .next_key_digests(vec![digest()?])
@@ -455,7 +427,6 @@ mod tests {
                 digests: 1
             })
         ));
-        // A zero next threshold abandons the identifier and is allowed.
         let abandoned = InceptionBuilder::new(vec![key(TRANSFERABLE)?])
             .next_threshold(SigningThreshold::numeric(0))
             .build()?;
@@ -469,7 +440,6 @@ mod tests {
             .next_key_digests(vec![digest()?])
             .witnesses(vec![witness()?])
             .build()?;
-        // One witness needs one receipt.
         assert_eq!(event.sad().get_text("bt"), Some("1"));
 
         assert!(matches!(
@@ -506,7 +476,6 @@ mod tests {
         assert_eq!(integer.sad().get("kt"), Some(&SadValue::Integer(1)));
         assert_eq!(text.sad().get("bt"), Some(&SadValue::text("0")));
         assert_eq!(integer.sad().get("bt"), Some(&SadValue::Integer(0)));
-        // Different bytes mean a different identifier: the encoding is committed to.
         assert_ne!(text.said(), integer.said());
         assert_ne!(text.raw(), integer.raw());
         Ok(())
@@ -524,15 +493,13 @@ mod tests {
             .next_threshold(SigningThreshold::numeric(1))
             .threshold_encoding(ThresholdEncoding::Integer)
             .build()?;
-        // The *current* threshold chooses this field's encoding.
         assert_eq!(event.sad().get("nt"), Some(&SadValue::text("1")));
         assert_eq!(
             event.sad().get("kt"),
             Some(&SadValue::Array(vec![SadValue::text("1/2"), SadValue::text("1/2")]))
         );
 
-        // The mirror case has no representation at all, so it is refused rather than written as a
-        // missing field.
+        // The mirror case has no representation.
         assert!(matches!(
             InceptionBuilder::new(vec![key(TRANSFERABLE)?, key(SECOND)?])
                 .signing_threshold(SigningThreshold::numeric(1))
@@ -571,11 +538,9 @@ mod tests {
             .next_key_digests(vec![digest()?])
             .prefix_derivation(PrefixDerivation::Blake3_256)
             .build()?;
-        // The declared size, the byte length, and the parsed message all agree.
         assert_eq!(event.serialized().size(), event.raw().len());
         let reparsed = SerializedEvent::parse(event.raw())?;
         assert_eq!(reparsed.sad(), event.sad());
-        // A self-addressing identifier is the event's own digest.
         assert_eq!(event.identifier().qb64()?, event.said().qb64()?);
         assert_eq!(event.clone().into_serialized().raw(), event.raw());
         Ok(())

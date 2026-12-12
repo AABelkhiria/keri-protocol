@@ -78,8 +78,8 @@ fn record(
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(160))]
 
-    /// Every record the builder accepts writes the protocol field order and reads back into
-    /// itself, and its defaults are the ones keripy applies.
+    /// Accepted records write protocol field order, read back into themselves, and use keripy's
+    /// defaults.
     #[test]
     fn a_record_reads_back_into_itself(
         sequence_number in any::<u128>(),
@@ -101,8 +101,7 @@ proptest! {
         prop_assert_eq!(built.witness_threshold(), expected_witness);
     }
 
-    /// The comparison is decided by sequence number first and SAID second, and is antisymmetric:
-    /// swapping the two records swaps ahead and behind and keeps even and duplicitous.
+    /// Comparison orders by sequence number then SAID, and is antisymmetric.
     #[test]
     fn comparison_is_antisymmetric(local in 0_u128..8, reported in 0_u128..8, fork in any::<bool>()) {
         let local_record = record(local, IDENTIFIER, EventKind::Interaction, 1, 0)?;
@@ -124,8 +123,7 @@ proptest! {
         prop_assert_eq!(backward, mirrored);
     }
 
-    /// A signing threshold above the key count, or a witness threshold outside what the set
-    /// allows, is refused however the rest of the record looks.
+    /// Unsatisfiable signing or witness thresholds are refused.
     #[test]
     fn unsatisfiable_thresholds_are_refused(extra in 1_u128..=8, witness_threshold in 0_u32..=6, witnesses in 0_usize..=3) {
         let keys = vec![fail(VerificationKey::from_qb64(KEYS[0]))?];

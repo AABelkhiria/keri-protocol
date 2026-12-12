@@ -24,12 +24,10 @@ node tools/reference-vectors/reply.mjs --check   # verify determinism
 ample, incept, interact, messagize, reply, rotate
 ```
 
-Four of those are the key-event builders and `messagize` is attachment composition, which leaves
-**`reply` alone** as a supporting-event builder. The reference has no receipt, query, or key-state
-builder to port. The `ilks` list confirms the other half of that finding: the ilk table declares
-`rct` and `vrc`, which nothing in the pinned source ever constructs, and does not declare `qry` at
-all. Both lists are asserted by the Rust test, so the absence of those builders rests on recorded
-evidence rather than on a reading of the source.
+Four of those are the key-event builders and `messagize` is attachment composition, leaving
+**`reply` alone** as a supporting-event builder: there is no receipt, query or key-state builder.
+The `ilks` list confirms it: the ilk table declares `rct` and `vrc`, which nothing in the pinned
+source constructs, and no `qry`. The Rust test asserts both lists.
 
 ## Contents
 
@@ -51,8 +49,8 @@ string:
   `new Date().toISOString()` and rewrites the trailing `Z` as `000+00:00`, so the message — and
   therefore its SAID — depends on when it was built. The fixture records the *shape* with every
   digit masked to `9`, so it stays reproducible while still pinning the format and length. Rust
-  requires the timestamp as a validated parameter: a protocol crate never reads the clock, which is
-  what keeps event construction deterministic and testable.
+  requires a validated timestamp: the crate never reads the clock, so construction is
+  deterministic.
 - **Any string is accepted as a timestamp.** The stamp is interpolated without validation, so the
   fixture records replies whose `dt` is `not-a-timestamp` and the empty string — values every
   recipient must then accept, because the SAID commits to them. Rust parses the field into a

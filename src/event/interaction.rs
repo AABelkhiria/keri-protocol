@@ -1,10 +1,7 @@
 //! Interaction events.
 //!
-//! An interaction event anchors data to an identifier's key event log without changing its keys.
-//! Because it establishes nothing, it carries no thresholds, keys, or witnesses — only the
-//! identifier, its place in the log, and the seals being anchored.
-//!
-//! This module ports `interact` from `src/keri/core/eventing.ts`.
+//! An interaction event anchors seals in a key event log without changing keys, so it carries no
+//! thresholds, keys or witnesses. Ports `interact` from `src/keri/core/eventing.ts`.
 
 use crate::event::error::EventError;
 use crate::event::inception::ANCHORS_LABEL;
@@ -72,8 +69,8 @@ impl InteractionBuilder {
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::SequenceNumberTooSmall`] for sequence number zero, which belongs to
-    /// the inception event, and layered failures for material that cannot be encoded.
+    /// [`EventError::SequenceNumberTooSmall`] for sequence number zero (inception's); layered
+    /// errors if material cannot be encoded.
     pub fn build(self) -> Result<KeyEvent, EventError> {
         if self.sequence_number < 1 {
             return Err(EventError::SequenceNumberTooSmall);
@@ -130,7 +127,6 @@ mod tests {
     fn field_order_is_the_protocol_order() -> Result<(), Box<dyn Error>> {
         let event = builder(1)?.build()?;
         let labels: Vec<&str> = event.sad().entries().map(|(label, _)| label).collect();
-        // An interaction establishes nothing, so it carries no keys, thresholds, or witnesses.
         assert_eq!(labels, ["v", "t", "d", "i", "s", "p", "a"]);
         assert_eq!(event.kind(), EventKind::Interaction);
         assert_eq!(event.sad().get("a"), Some(&SadValue::Array(Vec::new())));

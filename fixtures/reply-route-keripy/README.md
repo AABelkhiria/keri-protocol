@@ -18,8 +18,8 @@ path for an incoming reply is therefore the reference for `src/event/reply/route
 
 ## Generation
 
-keripy is pinned by commit in `tools/reference-vectors/pyproject.toml` and locked, with hashes, in
-`uv.lock` beside it; `uv` installs it and a matching Python. From the repository root:
+keripy is pinned in `tools/reference-vectors/pyproject.toml` and locked in `uv.lock` beside it.
+From the repository root:
 
 ```bash
 uv sync --locked --project tools/reference-vectors
@@ -27,18 +27,16 @@ uv run --project tools/reference-vectors python tools/reference-vectors/reply_ro
 uv run --project tools/reference-vectors python tools/reference-vectors/reply_route_keripy.py --check   # verify determinism
 ```
 
-Set `DYLD_LIBRARY_PATH=/opt/homebrew/lib` (or your libsodium location) if pysodium cannot find
-libsodium on its own.
+If pysodium cannot find libsodium, set `DYLD_LIBRARY_PATH=/opt/homebrew/lib` or your equivalent.
 
 ## How the outcomes were recorded
 
-Every reply is run through keripy's own code unmodified: `Revery.processReply` verifies the SAID,
-the `Router` matches the route against the four templates `Kevery.registerReplyRoutes` registers,
-and the matching `Kevery.processReply…` handler checks the attributes. Two things are replaced:
-the database tables the handlers read and write, by empty tables that remember nothing, and
-`acceptReply`, best-available-data acceptance, by one that accepts everything. BADA is not part of
-what is tested here. `keripy_outcome` is what the handler then stored: the database keys and the
-value, which is exactly what the Rust reader must extract.
+Every reply runs through keripy's code unmodified: `Revery.processReply` verifies the SAID, the
+`Router` matches the route against the four templates `Kevery.registerReplyRoutes` registers, and
+the matching `Kevery.processReply…` handler checks the attributes. Only two things are replaced:
+the database tables, by empty tables that remember nothing, and `acceptReply` (best-available-data
+acceptance, not tested here) by one that accepts everything. `keripy_outcome` is what the handler
+stored, the database keys and value, which is what the Rust reader must extract.
 
 ## Contents
 
@@ -64,7 +62,7 @@ a Rust error category: a tampered SAID; a route no template matches; `/end/role/
 route the case-insensitive router matches but the handler refuses; a trailing slash; a watcher
 action other than `add` or `cut`; an end role without `eid`; a capitalised role; the scheme `ftp`;
 a URL naming another scheme; and `localhost:5642`, which Python's `urlsplit` reads as the scheme
-`localhost`, so keripy refuses it for `http`. That last one is the reason the Rust reader follows
-`urlsplit`'s rule rather than a stricter URL parser.
+`localhost`, so keripy refuses it for `http`; the Rust reader follows `urlsplit`'s rule for that
+reason.
 
 Rust tests consume the checked-in fixture and require neither Python nor network access.

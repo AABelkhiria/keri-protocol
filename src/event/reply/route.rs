@@ -1,7 +1,5 @@
 //! Typed reply routes.
 //!
-//! A reply's meaning is its route plus its attributes. KERI actors exchange four of them:
-//!
 //! | Route | Attributes | Signed by |
 //! |---|---|---|
 //! | `/end/role/add`, `/end/role/cut` | `cid`, `role`, `eid` | the controller `cid` |
@@ -9,16 +7,9 @@
 //! | `/ksn/{source}` | a [`KeyStateRecord`] | the actor `source` reporting it |
 //! | `/watcher/{watcher}/add`, `/watcher/{watcher}/cut` | `cid`, `oid`, optional `oobi` | the controller `cid` |
 //!
-//! This ports the routes keripy's `Kevery.registerReplyRoutes` registers
-//! (`src/keri/core/eventing.py`) and the checks each `processReply…` handler makes before it
-//! applies best-available-data acceptance, which is not this module's: [`ReplyRoute::from_reply`]
-//! establishes what a reply asserts, and whoever holds the stored replies decides whether it is
-//! newer than what they have.
-//!
-//! The literal parts of a route are lowercase and matched exactly, which is what keripy accepts.
-//!
-//! A watcher reply's `cid` and `oid`, and every route parameter, must be valid identifier
-//! prefixes.
+//! Ports the routes keripy's `Kevery.registerReplyRoutes` registers (`src/keri/core/eventing.py`)
+//! and each `processReply…` handler's checks, short of best-available-data acceptance. Literal
+//! route segments are lowercase and matched exactly, as in keripy.
 
 use core::fmt;
 use std::str::FromStr;
@@ -234,13 +225,11 @@ pub struct LocationScheme {
 }
 
 impl LocationScheme {
-    /// Announces that `endpoint` is reachable at `url` over `scheme`.
-    ///
-    /// An empty URL withdraws the location, as in keripy.
+    /// Announces that `endpoint` is reachable at `url` over `scheme`; an empty URL withdraws it.
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::UrlSchemeMismatch`] when the URL names a scheme other than `scheme`.
+    /// [`EventError::UrlSchemeMismatch`] if the URL names a different scheme.
     pub fn new(endpoint: IdentifierPrefix, scheme: Scheme, url: impl Into<String>) -> Result<Self, EventError> {
         let url = url.into();
         if let Some(found) = url_scheme(&url)
@@ -359,11 +348,10 @@ impl ReplyRoute {
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::UnknownReplyRoute`] for a route keripy registers no handler for,
-    /// [`EventError::MissingAttribute`] when an attribute the route requires is absent,
-    /// [`EventError::UnexpectedFieldShape`] when one is not text, [`EventError::UnknownRole`],
-    /// [`EventError::UnknownScheme`] or [`EventError::UrlSchemeMismatch`] for a value keripy
-    /// refuses, and layered prefix and key-state failures.
+    /// [`EventError::UnknownReplyRoute`]; [`EventError::MissingAttribute`];
+    /// [`EventError::UnexpectedFieldShape`] for non-text; [`EventError::UnknownRole`],
+    /// [`EventError::UnknownScheme`] or [`EventError::UrlSchemeMismatch`]; layered prefix and
+    /// key-state errors.
     pub fn from_reply(reply: &ReplyMessage) -> Result<Self, EventError> {
         let route = reply.route().unwrap_or_default();
         let attributes = reply.attributes();
@@ -409,7 +397,7 @@ impl ReplyRoute {
     ///
     /// # Errors
     ///
-    /// Returns a layered prefix failure when a route parameter cannot be encoded.
+    /// A layered prefix error if a route parameter cannot be encoded.
     pub fn route(&self) -> Result<String, EventError> {
         Ok(match self {
             Self::EndRole { action, .. } => format!("/end/role/{}", action.as_str()),
@@ -427,7 +415,7 @@ impl ReplyRoute {
     ///
     /// # Errors
     ///
-    /// Returns layered prefix, key-state or SAD failures when a value cannot be encoded.
+    /// Layered prefix, key-state or SAD errors if a value cannot be encoded.
     pub fn attributes(&self) -> Result<Sad, EventError> {
         let mut attributes = Sad::new();
         let mut insert = |label: &str, value: SadValue| -> Result<(), EventError> {
@@ -460,7 +448,7 @@ impl ReplyRoute {
     ///
     /// # Errors
     ///
-    /// Returns the errors of [`Self::route`], [`Self::attributes`] and [`ReplyBuilder::build`].
+    /// Errors of [`Self::route`], [`Self::attributes`] and [`ReplyBuilder::build`].
     pub fn to_reply(&self, timestamp: Timestamp) -> Result<ReplyMessage, EventError> {
         ReplyBuilder::new(self.route()?, timestamp)
             .attributes(self.attributes()?)
@@ -496,10 +484,7 @@ fn prefix_value(prefix: &IdentifierPrefix) -> Result<SadValue, EventError> {
 
 /// The scheme Python's `urlsplit` finds in `url`, lowercased, or `None` when it finds none.
 ///
-/// keripy compares this against the reply's `scheme`, so the same rule decides here: leading
-/// control characters and spaces are skipped, tabs and line breaks are dropped, and a scheme is the
-/// text before the first `:` when it starts with an ASCII letter and holds only letters, digits,
-/// `+`, `-` and `.`. That is why `localhost:5631` has the scheme `localhost`.
+/// keripy compares this with the reply's `scheme`, so `localhost:5631` has scheme `localhost`.
 fn url_scheme(url: &str) -> Option<String> {
     let cleaned: String = url
         .trim_start_matches(|character: char| character <= ' ')

@@ -1,9 +1,7 @@
 //! Deterministic KERI message serialization and parsing.
 //!
-//! This is the Rust equivalent of the pinned reference's `Serder`, `dumps`, and `sizeify`. A
-//! [`SerializedEvent`] pairs an ordered [`Sad`] with the exact bytes that carry it on the wire and
-//! the [`VersionString`] describing them, so callers that must hash, sign, or size a message never
-//! have to re-derive its encoding.
+//! Port of the reference's `Serder`, `dumps` and `sizeify`. A [`SerializedEvent`] keeps a [`Sad`]
+//! with its exact wire bytes and [`VersionString`], so hashing and signing never re-encode.
 
 use core::fmt;
 use std::error::Error;
@@ -32,10 +30,9 @@ pub const NEXT_KEYS_LABEL: &str = "n";
 
 /// One KERI message together with its exact serialization.
 ///
-/// Construction from a [`Sad`] computes the serialized size and writes it into the version string,
-/// matching the reference's `sizeify`. Parsing is strict: the declared size must equal the actual
-/// byte length, and the input must already be in canonical form, so bytes that were signed or
-/// hashed elsewhere cannot be silently reshaped here.
+/// Construction writes the serialized size into the version string (the reference's `sizeify`).
+/// Parsing requires the declared size to match and the input to be canonical, so signed or hashed
+/// bytes are never silently reshaped.
 ///
 /// ```
 /// use keri_protocol::serialization::{Sad, SadValue, SerializedEvent};
@@ -60,21 +57,18 @@ pub struct SerializedEvent {
 }
 
 impl SerializedEvent {
-    /// Serializes self-addressing data, computing and inserting its version-string size.
+    /// Serializes `sad`, writing its size into the version string.
     ///
-    /// The version field must be present and first; the protocol places it there so a stream
-    /// parser can size a message from its opening bytes.
+    /// The version field must be first so stream parsers can size a message from its opening bytes.
     ///
     /// # Errors
     ///
-    /// Returns [`SerializationError::MissingVersionField`] or
-    /// [`SerializationError::VersionFieldNotFirst`] for misplaced version data, a layered
-    /// [`SerializationError::Version`] for an unparsable version string, and
-    /// [`SerializationError::MessageTooLarge`] when the encoding exceeds the protocol ceiling.
+    /// [`SerializationError::MissingVersionField`] / [`SerializationError::VersionFieldNotFirst`]
+    /// for a missing or misplaced `v`; [`SerializationError::Version`] if it is unparsable;
+    /// [`SerializationError::MessageTooLarge`] if the encoding exceeds the size ceiling.
     pub fn from_sad(mut sad: Sad) -> Result<Self, SerializationError> {
         let declared = Self::require_version_field(&sad)?;
-        // The version string is fixed width, so the encoding's length does not change when its
-        // size digits are rewritten.
+        // The version string is fixed width, so rewriting its size keeps the length.
         let sized = sad.to_json_bytes()?;
         let size = u32::try_from(sized.len()).map_err(|_| SerializationError::MessageTooLarge {
             size: sized.len(),
@@ -96,10 +90,9 @@ impl SerializedEvent {
     ///
     /// # Errors
     ///
-    /// Returns a layered [`SerializationError::Sad`] for malformed JSON, the version errors listed
-    /// on [`Self::from_sad`], [`SerializationError::SizeMismatch`] when the declared size does not
-    /// match the input, and [`SerializationError::NonCanonicalEncoding`] when re-encoding the
-    /// parsed data does not reproduce the input byte for byte.
+    /// [`SerializationError::Sad`] for malformed JSON; the version errors of [`Self::from_sad`];
+    /// [`SerializationError::SizeMismatch`] if the declared size is wrong;
+    /// [`SerializationError::NonCanonicalEncoding`] if re-encoding does not reproduce the input.
     pub fn parse(raw: &[u8]) -> Result<Self, SerializationError> {
         let sad = Sad::from_json_bytes(raw)?;
         let version = Self::require_version_field(&sad)?;
@@ -169,7 +162,7 @@ impl SerializedEvent {
         self.version.kind()
     }
 
-    /// Returns the serialized size in bytes, which always equals `raw().len()`.
+    /// Returns the serialized size in bytes (`raw().len()`).
     #[must_use]
     pub fn size(&self) -> usize {
         self.raw.len()
@@ -191,7 +184,7 @@ impl SerializedEvent {
     ///
     /// # Errors
     ///
-    /// Returns [`SerializationError::EventKind`] when the field names no known ilk.
+    /// [`SerializationError::EventKind`] if the field names no known ilk.
     pub fn event_kind(&self) -> Result<Option<EventKind>, SerializationError> {
         self.sad
             .get_text(KIND_LABEL)
@@ -208,7 +201,7 @@ impl SerializedEvent {
     ///
     /// # Errors
     ///
-    /// Returns [`SerializationError::Cesr`] when the field is not canonical hexadecimal.
+    /// [`SerializationError::Cesr`] if the field is not canonical hexadecimal.
     pub fn sequence_number(&self) -> Result<Option<CesrNumber>, SerializationError> {
         self.sad
             .get_text(SEQUENCE_LABEL)
@@ -220,14 +213,12 @@ impl SerializedEvent {
             .transpose()
     }
 
-    /// Parses the current signing keys from the `k` field.
-    ///
-    /// Returns an empty vector for non-establishment messages, matching the reference.
+    /// Parses the current signing keys from `k`; empty when absent, as in the reference.
     ///
     /// # Errors
     ///
-    /// Returns [`SerializationError::Crypto`] for malformed key material and
-    /// [`SerializationError::UnexpectedFieldShape`] when `k` is not an array of text.
+    /// [`SerializationError::Crypto`] for malformed keys;
+    /// [`SerializationError::UnexpectedFieldShape`] if `k` is not an array of text.
     pub fn verification_keys(&self) -> Result<Vec<VerificationKey>, SerializationError> {
         self.qualified_list(KEYS_LABEL)?
             .into_iter()
@@ -239,14 +230,12 @@ impl SerializedEvent {
             .collect()
     }
 
-    /// Parses the next-key digests from the `n` field.
-    ///
-    /// Returns an empty vector for non-establishment messages, matching the reference.
+    /// Parses the next-key digests from `n`; empty when absent, as in the reference.
     ///
     /// # Errors
     ///
-    /// Returns [`SerializationError::Crypto`] for malformed digest material and
-    /// [`SerializationError::UnexpectedFieldShape`] when `n` is not an array of text.
+    /// [`SerializationError::Crypto`] for malformed digests;
+    /// [`SerializationError::UnexpectedFieldShape`] if `n` is not an array of text.
     pub fn next_key_digests(&self) -> Result<Vec<Digest>, SerializationError> {
         self.qualified_list(NEXT_KEYS_LABEL)?
             .into_iter()
@@ -432,7 +421,7 @@ mod tests {
 
     #[test]
     fn sizing_is_idempotent_regardless_of_the_incoming_size_digits() -> Result<(), Box<dyn Error>> {
-        // Any well-formed version string yields the same result, because the field is fixed width.
+        // The field is fixed width, so incoming size digits don't matter.
         let from_zero = SerializedEvent::from_sad(reference_icp_sad("KERI10JSON000000_")?)?;
         let from_wrong = SerializedEvent::from_sad(reference_icp_sad("KERI10JSONffffff_")?)?;
         let from_correct = SerializedEvent::from_sad(reference_icp_sad("KERI10JSON0000d3_")?)?;
@@ -452,8 +441,7 @@ mod tests {
         let raw = event.raw();
         assert_eq!(usize::try_from(event.version_string().size())?, raw.len());
         assert_eq!(event.size(), raw.len());
-        // `ö` occupies two UTF-8 bytes but one UTF-16 code unit, so a string length would
-        // undercount by exactly one.
+        // `ö` is two UTF-8 bytes but one UTF-16 unit.
         let utf16_units = core::str::from_utf8(raw)?.chars().map(char::len_utf16).sum::<usize>();
         assert_eq!(utf16_units + 1, raw.len());
         Ok(())

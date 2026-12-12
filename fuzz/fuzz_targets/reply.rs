@@ -8,8 +8,7 @@ use keri_protocol::serialization::{Sad, SadValue, SerializedEvent};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    // The timestamp parser is the only parser in this module and it runs on caller-supplied text,
-    // so anything it accepts must reproduce itself exactly and nothing may panic.
+    // Accepted timestamps reproduce themselves exactly; nothing panics.
     if let Ok(text) = core::str::from_utf8(data) {
         if let Ok(stamp) = Timestamp::parse(text) {
             assert_eq!(stamp.as_str(), text, "an accepted timestamp did not round trip");

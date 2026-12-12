@@ -53,26 +53,22 @@ a basic prefix, sequence number zero for a rotation or interaction, and an impos
 
 ## Reference defects recorded as safe Rust divergences
 
-Each is reproduced in the fixture from the pinned checkout, so the incompatibility is documented
-and detectable rather than assumed.
+Each is reproduced in the fixture from the pinned checkout.
 
 - **Multi-key inception is unreachable.** With more than one key and no explicit code the prefix
   branch falls through to `new Prefixer({code: undefined}, sad)`, whose second `super()` call
-  receives the still-empty identifier field and throws `Empty Material`. Multisig inception cannot
-  be built through the documented path at all. Rust defaults to the self-addressing derivation
-  whenever a basic prefix cannot represent the event, producing exactly the event the reference
-  builds when given `code: E` — the fixture asserts that equivalence directly.
+  receives the still-empty identifier field and throws `Empty Material`. Rust defaults to the
+  self-addressing derivation whenever a basic prefix cannot represent the event, producing exactly
+  what the reference builds given `code: E`; the fixture asserts that equivalence.
 - **The next-threshold field takes its encoding from the current threshold.** `incept` tests
   `tholder.num` — the *current* threshold — before writing `ntholder.num`. A weighted current
   threshold therefore forces the next one to text even under integer encoding. This is
-  **reproduced exactly**, because it changes the bytes the identifier commits to; diverging would
-  make Rust and the reference derive different AIDs from the same inputs.
+  **reproduced exactly**: diverging would derive different AIDs from the same inputs.
 - **The mirror case drops the field entirely.** With a numeric current threshold, a weighted next
-  threshold, and integer encoding, the same condition writes `ntholder.num`, which is `undefined`
-  for a weighted threshold; `JSON.stringify` then omits the key. The reference emits an event with
-  **no `nt` field at all**, and its SAID commits to that malformed shape. The fixture records the
-  exact bytes. Rust refuses with `UnrepresentableNextThreshold` rather than producing a
-  structurally invalid event.
+  threshold and integer encoding, the same condition writes `ntholder.num`, which is `undefined`
+  for a weighted threshold, so `JSON.stringify` omits the key: the event has **no `nt` field at
+  all** and its SAID commits to that shape. The fixture records the bytes; Rust refuses with
+  `UnrepresentableNextThreshold`.
 - **The next threshold is validated against the current key count.** `incept` compares
   `ntholder.size` against `keys.length` instead of `ndigs.length` — the error message even
   interpolates `ndigs`. This both rejects a valid commitment (one key rotating to a 2-of-2 next
@@ -80,18 +76,17 @@ and detectable rather than assumed.
   Rust validates against the digest count.
 - **An inferred basic prefix skips its own checks.** When the derivation is inferred from a single
   key the reference *parses* that key rather than deriving from the event, so the non-transferable
-  emptiness checks never run. The fixture records two events the reference happily builds: a
-  non-transferable identifier that commits to next keys, and one that anchors data — identifiers
-  that can never rotate yet promise a future. Rust always derives, so the same checks apply however
-  the derivation was chosen.
+  emptiness checks never run. The fixture records two such events: a non-transferable identifier
+  committing to next keys, and one anchoring data. Rust always derives, so the same checks apply
+  however the derivation was chosen.
 - **Rotation cannot abandon an identifier.** `rotate` defaults the next threshold to at least one
   and rejects an explicit zero, so no rotation it builds can ever be the last one, even though
   `incept` has no such restriction. Rust allows an empty next-key commitment in a rotation.
 - **Rotation ignores its configuration argument.** `RotateArgs` accepts `cnfg` and never writes it;
   the fixture records the resulting field list. Rust's rotation builder exposes no configuration
   setter.
-- **Rotation omits an absent identifier or prior digest.** Both are optional, and an absent one is
-  simply not written, producing an event with no `i` or no `p` whose SAID commits to that shape.
-  The fixture records both. Rust requires them as constructor arguments.
+- **Rotation omits an absent identifier or prior digest.** An absent one is not written, producing
+  an event with no `i` or no `p` whose SAID commits to that shape. The fixture records both; Rust
+  requires them as constructor arguments.
 
 Rust tests consume the checked-in fixture and require neither Node nor network access.

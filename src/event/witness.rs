@@ -1,19 +1,15 @@
 //! Witness fault tolerance.
 //!
-//! KERI events name a set of witnesses and a threshold — the reference's `toad` — of how many must
-//! receipt an event for it to count as witnessed. [`ample`] computes the default threshold for a
-//! witness set, the smallest count that still tolerates the expected number of faulty witnesses.
-//!
-//! This module ports `ample` from `src/keri/core/eventing.ts`. All arithmetic is exact integer
-//! arithmetic, since floating point has no place in a protocol threshold, and the reference's
-//! `Math.ceil`/`Math.floor` results are reproduced with checked integer division.
+//! Ports `ample` from `src/keri/core/eventing.ts`: the default witness receipt threshold (the
+//! reference's `toad`). The reference's `Math.ceil`/`Math.floor` are reproduced with checked
+//! integer division; no floating point.
 
 use crate::event::error::EventError;
 
 /// Which majority a witness threshold has to clear.
 ///
-/// The distinction only matters for witness counts where the two candidate fault estimates
-/// disagree — the smallest is six, where a weak threshold is 4 and a strong one 5.
+/// Only matters where the floor and ceiling fault estimates disagree (smallest: six witnesses,
+/// weak 4, strong 5).
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum AmpleMode {
     /// The smallest sufficient majority; the reference's `weak = true` default.
@@ -25,9 +21,8 @@ pub enum AmpleMode {
 
 /// Returns the default witness threshold for `witnesses` witnesses.
 ///
-/// When `faults` is `None` the tolerated fault count is derived from the witness count as the
-/// largest `f` satisfying `witnesses >= 3 * f + 1`, evaluated for both the floor and the ceiling of
-/// that division exactly as the reference does. When `faults` is given it is used directly.
+/// With `faults` `None`, the fault count is the largest `f` with `witnesses >= 3 * f + 1`,
+/// evaluated for both floor and ceiling as the reference does.
 ///
 /// ```
 /// use keri_protocol::event::witness::{AmpleMode, ample};
@@ -46,14 +41,13 @@ pub enum AmpleMode {
 ///
 /// # Errors
 ///
-/// Returns [`EventError::FaultToleranceTooHigh`] when an explicit `faults` is so large that no
-/// threshold can satisfy both majorities, matching the reference's `f is too big for n` rejection.
+/// [`EventError::FaultToleranceTooHigh`] if an explicit `faults` leaves no threshold satisfying
+/// both majorities (the reference's `f is too big for n`).
 pub fn ample(witnesses: u32, faults: Option<u32>, mode: AmpleMode) -> Result<u32, EventError> {
     let total = u64::from(witnesses);
     if let Some(declared) = faults {
         let declared = u64::from(declared);
-        // The two candidate majorities: more than half of the witnesses plus the faults, and
-        // every non-faulty witness.
+        // Candidates: over half of witnesses plus faults, and all non-faulty witnesses.
         let majority = half_up(total.saturating_add(declared).saturating_add(1))?;
         let non_faulty = total.saturating_sub(declared);
         if non_faulty < majority && total > 0 {
@@ -140,8 +134,7 @@ mod tests {
 
     #[test]
     fn the_two_majorities_agree_except_where_the_fault_estimates_differ() -> Result<(), EventError> {
-        // Six and nine are the only counts below ten where the floor and ceiling fault estimates
-        // disagree, which is the whole reason both are evaluated.
+        // Below ten, only six and nine have differing floor and ceiling fault estimates.
         for (witnesses, weak, strong) in REFERENCE_TABLE {
             if witnesses == 6 || witnesses == 9 {
                 assert_ne!(weak, strong, "n = {witnesses}");
@@ -168,8 +161,7 @@ mod tests {
 
     #[test]
     fn an_impossible_fault_count_is_rejected() {
-        // Four witnesses cannot tolerate two faults: the surviving two can never form the majority
-        // of four that the remaining witnesses would need.
+        // Two survivors of four can never form the required majority.
         assert!(matches!(
             ample(4, Some(2), AmpleMode::Weak),
             Err(EventError::FaultToleranceTooHigh {
@@ -185,9 +177,7 @@ mod tests {
 
     #[test]
     fn extreme_counts_stay_in_range() -> Result<(), EventError> {
-        // `u32` makes a negative count unrepresentable, so the only boundaries left are the width
-        // extremes. A threshold for the widest possible witness set is still just over half of it,
-        // and the intermediate arithmetic does not overflow.
+        // Intermediate arithmetic must not overflow at the width extremes.
         assert_eq!(ample(u32::MAX, None, AmpleMode::Weak)?, 2_863_311_530);
         assert_eq!(ample(u32::MAX, Some(0), AmpleMode::Weak)?, 2_147_483_648);
         // Tolerating every witness as faulty leaves nobody to form a majority.

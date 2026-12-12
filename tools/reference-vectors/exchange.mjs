@@ -14,9 +14,8 @@ import { referenceSha } from "./reference.mjs";
 await libsodium.ready;
 
 
-// Identifiers already pinned by earlier fixtures: a self-addressing sender, a self-addressing
-// recipient, and a basic (Ed25519) sender. The reference validates none of them, so using real
-// prefixes is what makes the vectors reproducible by a Rust builder that does.
+// Real prefixes pinned by earlier fixtures, so a Rust builder that validates them can reproduce
+// these vectors: a self-addressing sender and recipient, and a basic (Ed25519) sender.
 const SENDER = "EIflL4H4134zYoRM6ls6Q086RLC_BhfNFh5uk-WxvhsL";
 const RECIPIENT = "EAKUR-LmLHWMwXTLWQ1QjxHrihBmwwrV2tYaSG7hOrWj";
 const BASIC_SENDER = "DFs8BBx86uytIM0D2BhsE5rrqVIT8ef8mflpNceHo4XH";
@@ -156,9 +155,8 @@ const cases = [
   }),
 ];
 
-// 2. The pinned unit test's own vectors, recorded verbatim. Its sender is the text `test`, its
-//    recipient the empty string, and its stamp a millisecond `Z` form; all three are values the
-//    reference never validates and a Rust builder cannot express.
+// 2. The pinned unit test's own vectors, verbatim. Its sender `test`, empty recipient and
+//    millisecond `Z` stamp are inputs a Rust builder cannot express.
 const unitTestStamp = "2023-08-30T17:22:54.183Z";
 const [unitExn, unitEnd] = exchange("/multisig/vcp", {}, "test", "", unitTestStamp);
 const [unitEmbedExn, unitEmbedEnd] = exchange(

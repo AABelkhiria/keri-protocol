@@ -67,8 +67,7 @@ fn arguments(
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
-    /// Every query the builder accepts reads back into itself, with a verified SAID and the typed
-    /// arguments it was built from.
+    /// Accepted queries read back into themselves with a verified SAID and typed arguments.
     #[test]
     fn a_query_reads_back_into_itself(
         route in route_strategy(),
@@ -109,8 +108,7 @@ proptest! {
         }
     }
 
-    /// Any change to a built query's bytes that still parses as a message is refused by the
-    /// reader, because the SAID no longer matches.
+    /// A mutated query that still parses is refused: its SAID no longer matches.
     #[test]
     fn a_tampered_query_is_refused(replacement in "[a-z]{1,8}") {
         let query = fail(

@@ -1,9 +1,5 @@
-//! Microbenchmarks for identifier-prefix derivation and verification.
-//!
-//! Every identifier a controller creates is derived once, and every inception event received from
-//! a peer is verified once over attacker-influenced content. Self-addressing derivation is
-//! dominated by the serialization it performs rather than by BLAKE3, so it is measured against the
-//! basic derivation, which only parses one key.
+//! Microbenchmarks for identifier-prefix derivation and verification. Self-addressing derivation
+//! is dominated by serialization, not BLAKE3; basic derivation only parses one key.
 
 use std::hint::black_box;
 

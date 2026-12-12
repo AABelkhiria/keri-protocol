@@ -1,13 +1,8 @@
 //! Protocol identifiers, serialization kinds, protocol versions, and CESR version strings.
 //!
-//! This module ports the declarations of the pinned reference's
-//! `src/keri/core/core.ts`: the `Protocols` and `Serials` enums, the `Version` value with its
-//! `Vrsn_1_0` default, the `VERFULLSIZE` bound, and the `versify`/`deversify` pair, as validated
-//! Rust types; the version string itself is the [`VersionString`] value whose canonical text form
-//! is produced by [`fmt::Display`] and parsed by [`FromStr`].
-//!
-//! Parsing is strict: exactly [`VersionString::FULL_SIZE`] bytes, anchored at both ends, lowercase
-//! hexadecimal digits, and a `_` terminator.
+//! Ports `Protocols`, `Serials`, `Version`, `VERFULLSIZE` and `versify`/`deversify` from the
+//! pinned `src/keri/core/core.ts`. Parsing is strict: exactly [`VersionString::FULL_SIZE`] bytes,
+//! lowercase hexadecimal digits, and a `_` terminator.
 
 mod event;
 mod sad;
@@ -124,13 +119,10 @@ impl TryFrom<&str> for SerializationKind {
     }
 }
 
-/// Exact protocol version encoded as two single hexadecimal digits of a CESR version string.
+/// Protocol version, encoded as two hexadecimal digits of a CESR version string.
 ///
-/// Source: `Version` and `Vrsn_1_0` in the pinned `src/keri/core/core.ts`. Each component is one
-/// lowercase hexadecimal digit on the wire, so values above [`ProtocolVersion::MAX_COMPONENT`] are
-/// unrepresentable and rejected at construction.
-///
-/// Fields are private, so an unvalidated value cannot be built outside this module:
+/// Source: `Version` and `Vrsn_1_0` in the pinned `src/keri/core/core.ts`. Components above
+/// [`ProtocolVersion::MAX_COMPONENT`] are rejected. Fields are private:
 ///
 /// ```compile_fail
 /// let bogus = keri_protocol::serialization::ProtocolVersion { major: 99, minor: 0 };
@@ -145,14 +137,14 @@ impl ProtocolVersion {
     /// Version 1.0, the reference's `Vrsn_1_0` default.
     pub const V1_0: Self = Self { major: 1, minor: 0 };
 
-    /// Largest value of one version component; each is a single hexadecimal digit on the wire.
+    /// Largest value of one version component (one hexadecimal digit).
     pub const MAX_COMPONENT: u8 = 0xf;
 
     /// Constructs a validated protocol version.
     ///
     /// # Errors
     ///
-    /// Returns [`VersionError::VersionComponentOutOfRange`] when either component exceeds
+    /// [`VersionError::VersionComponentOutOfRange`] if either component exceeds
     /// [`Self::MAX_COMPONENT`].
     pub const fn new(major: u8, minor: u8) -> Result<Self, VersionError> {
         if major > Self::MAX_COMPONENT {
@@ -192,10 +184,9 @@ impl fmt::Display for ProtocolVersion {
 
 /// One complete, validated CESR version string.
 ///
-/// Source: `versify`/`deversify` and `VERFULLSIZE` in the pinned `src/keri/core/core.ts`. The
-/// canonical seventeen-character text form is `PPPPmkKKKDssssss_`: four protocol characters, one
-/// hexadecimal major digit, one hexadecimal minor digit, four serialization characters, six
-/// lowercase hexadecimal size digits, and the version 1 `_` terminator.
+/// Source: `versify`/`deversify` in the pinned `src/keri/core/core.ts`. Text form is
+/// `PPPPmkKKKKssssss_`: protocol, major and minor hex digits, serialization kind, six lowercase hex
+/// size digits, and the `_` terminator.
 ///
 /// ```
 /// use keri_protocol::serialization::{
@@ -229,14 +220,14 @@ impl VersionString {
     /// Exact size of a version string in bytes; the reference's `VERFULLSIZE`.
     pub const FULL_SIZE: usize = 17;
 
-    /// Largest serialization size representable in the six hexadecimal size digits.
+    /// Largest size representable in six hexadecimal digits.
     pub const MAX_SIZE: u32 = 0xff_ffff;
 
-    /// Constructs a validated version string value.
+    /// Constructs a validated version string.
     ///
     /// # Errors
     ///
-    /// Returns [`VersionError::SizeOutOfRange`] when `size` exceeds [`Self::MAX_SIZE`].
+    /// [`VersionError::SizeOutOfRange`] if `size` exceeds [`Self::MAX_SIZE`].
     pub const fn new(
         protocol: Protocol,
         version: ProtocolVersion,
@@ -280,7 +271,7 @@ impl VersionString {
 }
 
 impl fmt::Display for VersionString {
-    /// Formats the canonical seventeen-character wire text; the reference's `versify`.
+    /// Formats the wire text; the reference's `versify`.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
@@ -293,16 +284,15 @@ impl fmt::Display for VersionString {
 impl FromStr for VersionString {
     type Err = VersionError;
 
-    /// Parses one complete, anchored version string; the reference's `deversify`.
+    /// Parses a whole-input version string; the reference's `deversify`.
     ///
     /// # Errors
     ///
-    /// Returns [`VersionError::InvalidLength`] unless the input is exactly
-    /// [`VersionString::FULL_SIZE`] bytes, [`VersionError::UnsupportedProtocol`] and
-    /// [`VersionError::UnsupportedSerialization`] for unknown identifier fields,
-    /// [`VersionError::InvalidVersionDigit`] and [`VersionError::InvalidSizeDigit`] for
-    /// characters outside lowercase hexadecimal, and [`VersionError::MissingTerminator`] when the
-    /// final byte is not `_`.
+    /// [`VersionError::InvalidLength`] unless exactly [`VersionString::FULL_SIZE`] bytes;
+    /// [`VersionError::UnsupportedProtocol`] / [`VersionError::UnsupportedSerialization`] for
+    /// unknown identifiers; [`VersionError::InvalidVersionDigit`] /
+    /// [`VersionError::InvalidSizeDigit`] for non-lowercase-hex digits;
+    /// [`VersionError::MissingTerminator`] if the last byte is not `_`.
     fn from_str(input: &str) -> Result<Self, Self::Err> {
         let &[
             p0,
@@ -345,8 +335,7 @@ impl FromStr for VersionString {
                 });
             }
         };
-        // Six hexadecimal digits bound the accumulator below 2^24, so shift/or composition
-        // cannot overflow the `u32`.
+        // Six hex digits stay below 2^24, so this cannot overflow.
         let size = [s0, s1, s2, s3, s4, s5].iter().try_fold(0_u32, |value, byte| {
             let digit = hex_digit_value(*byte).ok_or(VersionError::InvalidSizeDigit)?;
             Ok((value << 4_u32) | u32::from(digit))
@@ -449,8 +438,7 @@ impl fmt::Display for VersionError {
 
 impl Error for VersionError {}
 
-/// Returns the value of one lowercase hexadecimal digit, matching the reference's
-/// `[0-9a-f]` version and size character classes exactly.
+/// Value of one `[0-9a-f]` digit, as the reference's character classes allow.
 const fn hex_digit_value(byte: u8) -> Option<u8> {
     match byte {
         b'0'..=b'9' => Some(byte - b'0'),
@@ -464,7 +452,7 @@ fn bounded_text(input: &str) -> String {
     input.chars().take(16).collect()
 }
 
-/// Renders rejected fixed-width identifier bytes losslessly and boundedly.
+/// Copies at most sixteen characters of rejected identifier bytes into an error.
 fn bounded_bytes(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).chars().take(16).collect()
 }
@@ -564,7 +552,7 @@ mod tests {
             VersionString::from_str("XXKERI10JSON00011c_YY"),
             Err(VersionError::InvalidLength { length: 21 })
         ));
-        // A multi-byte character keeps parsing byte-oriented and safe.
+        // Length is counted in bytes.
         assert!(matches!(
             VersionString::from_str("KERI10JSON00000é_"),
             Err(VersionError::InvalidLength { length: 18 })

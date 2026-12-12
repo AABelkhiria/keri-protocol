@@ -1,8 +1,5 @@
-//! Microbenchmarks for self-addressing-identifier derivation and verification.
-//!
-//! Every message a peer sends is SAID-derived once and every message received is verified once,
-//! and both run over attacker-influenced content. Derivation is dominated by the serialization it
-//! performs rather than by BLAKE3, so both the versioned and version-less shapes are measured.
+//! Microbenchmarks for SAID derivation and verification. Derivation is dominated by serialization,
+//! not BLAKE3, so both versioned and version-less shapes are measured.
 
 use std::hint::black_box;
 

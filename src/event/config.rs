@@ -1,17 +1,12 @@
 //! Identifier configuration traits.
 //!
-//! An inception event may carry configuration traits in its `c` field that constrain what the
-//! identifier is allowed to do for the rest of its life. The table is the reference's
-//! `TraitCodex` in `src/keri/app/habery.ts`; it is modelled here because `incept` and the
-//! registry inception consume it. Only the codex is ported; the `Habery` that declares it is the
-//! client's.
+//! Carried in an inception event's `c` field; they constrain the identifier for its lifetime.
+//! Ports `TraitCodex` from the reference's `src/keri/app/habery.ts`.
 
 use core::fmt;
 use std::str::FromStr;
 
 /// One configuration trait constraining an identifier.
-///
-/// Source: `TraitCodex` in the pinned `src/keri/app/habery.ts`.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ConfigurationTrait {
     /// `EO` — only establishment events are allowed in this identifier's key event log.

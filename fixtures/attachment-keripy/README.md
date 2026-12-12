@@ -11,21 +11,18 @@
 
 ## Why keripy and not signify-ts
 
-The primary reference cannot emit witness indexed-signature groups or non-transferable receipt
-couples at all: its guards translate Python's value-membership `code not in NonTransDex` into a
-JavaScript `in`, which tests property *keys*, so every signature carrying a verifier is rejected —
-and both paths also write the controller counter, so anything that got through would be misparsed.
-`fixtures/attachment/README.md` records all three attempts throwing. keripy — the canonical
-KERI implementation, which KERIA itself is built on — implements both paths correctly: its codex
-`__iter__` yields the code values (`B`, `1AAA`, `1AAC`, `1AAI`), so the guard is reachable, the
-witness group is introduced by `-B` (`WitnessIdxSigs`) and the receipt group by `-C`
-(`NonTransReceiptCouples`), and a transferable key is rejected with a `ValueError`. That is
-why these two group kinds are verified against keripy.
+signify-ts cannot emit witness indexed-signature groups or non-transferable receipt couples: its
+guards translate Python's `code not in NonTransDex` into a JavaScript `in`, which tests property
+*keys*, so every signature carrying a verifier is rejected, and both paths write the controller
+counter anyway. `fixtures/attachment/README.md` records all three attempts throwing. keripy's codex
+`__iter__` yields the code values (`B`, `1AAA`, `1AAC`, `1AAI`), so its guard works: the witness
+group is introduced by `-B` (`WitnessIdxSigs`), the receipt group by `-C`
+(`NonTransReceiptCouples`), and a transferable key is rejected with a `ValueError`.
 
 ## Generation
 
-keripy is pinned by commit in `tools/reference-vectors/pyproject.toml` and locked, with hashes, in
-`uv.lock` beside it; `uv` installs it and a matching Python. From the repository root:
+keripy is pinned in `tools/reference-vectors/pyproject.toml` and locked in `uv.lock` beside it.
+From the repository root:
 
 ```bash
 uv sync --locked --project tools/reference-vectors
@@ -33,16 +30,14 @@ uv run --project tools/reference-vectors python tools/reference-vectors/attachme
 uv run --project tools/reference-vectors python tools/reference-vectors/attachment_keripy.py --check   # verify determinism
 ```
 
-Set `DYLD_LIBRARY_PATH=/opt/homebrew/lib` (or your libsodium location) if pysodium cannot find
-libsodium on its own.
+If pysodium cannot find libsodium, set `DYLD_LIBRARY_PATH=/opt/homebrew/lib` or your equivalent.
 
 ## Contents
 
-Deterministic inputs: the event and controller signature are the exact pinned pair from
-`fixtures/attachment/v1.json`, reused verbatim so both fixtures describe the same message;
-the two witness signers use the seed byte sequences `0..31` and `32..63` (recorded as
-`witness_seeds_hex`), non-transferable Ed25519 (`B` prefixes). Ed25519 signing is deterministic,
-so `--check` needs no seeds beyond these.
+Deterministic inputs: the event and controller signature are the pinned pair from
+`fixtures/attachment/v1.json`; the two witness signers are non-transferable Ed25519 (`B` prefixes)
+from the seed byte sequences `0..31` and `32..63` (recorded as `witness_seeds_hex`). Ed25519
+signing is deterministic, so `--check` needs nothing more.
 
 `cases` records nine complete messages:
 

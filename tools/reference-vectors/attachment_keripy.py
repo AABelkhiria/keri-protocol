@@ -1,15 +1,14 @@
 """Generates and checks witness/receipt attachment vectors from the pinned keripy.
 
-signify-ts cannot emit witness indexed-signature groups or non-transferable receipt couples --
-its guards are unreachable and its counters are wrong (see fixtures/attachment/README.md) --
-so these two group kinds are verified against keripy instead. keripy is pinned in
+signify-ts cannot emit witness groups or non-transferable receipt couples (see
+fixtures/attachment/README.md), so these are verified against keripy. keripy is pinned in
 ``pyproject.toml`` and ``uv.lock`` beside this file; run from the repository root:
 
     uv sync --locked --project tools/reference-vectors
     DYLD_LIBRARY_PATH=/opt/homebrew/lib uv run --project tools/reference-vectors \\
         python tools/reference-vectors/attachment_keripy.py --write   # or --check
 
-``DYLD_LIBRARY_PATH`` is only needed where pysodium cannot find libsodium on its own.
+``DYLD_LIBRARY_PATH`` is only needed if pysodium cannot find libsodium.
 """
 
 import json

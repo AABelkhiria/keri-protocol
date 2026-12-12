@@ -14,30 +14,19 @@ use crate::threshold::SigningThreshold;
 
 /// How a builder writes numeric thresholds and the witness threshold.
 ///
-/// The reference calls this `intive`. It changes the JSON *type* of `kt`, `nt`, and `bt`, so it
-/// changes the bytes an event commits to and therefore its identifier — two events that differ
-/// only in this encoding have different SAIDs.
+/// The reference's `intive`. It changes the JSON type of `kt`, `nt` and `bt`, and so the SAID.
 ///
-/// Inception and rotation apply it differently, matching the reference on the wire:
-///
-/// - Inception honors it for all three fields; rotation honors it only for `bt`, always writing
-///   `kt` and `nt` as text.
-/// - Inception defaults to [`Self::Text`] while rotation defaults to [`Self::Integer`].
+/// As in the reference, inception applies it to all three fields and defaults to [`Self::Text`];
+/// rotation applies it only to `bt` (always text `kt`/`nt`) and defaults to [`Self::Integer`].
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ThresholdEncoding {
     /// Write thresholds as lowercase hexadecimal text, for example `"1"` and `"a"`.
     Text,
-    /// Write numeric thresholds as JSON numbers, for example `1` and `10`.
-    ///
-    /// Weighted thresholds are always written as arrays; only numeric ones are affected.
+    /// Write numeric thresholds as JSON numbers, for example `1` and `10`; weighted stay arrays.
     Integer,
 }
 
-/// A finished, serialized KERI key event.
-///
-/// Every builder in this module produces one. It pairs the exact wire bytes with the identifiers a
-/// caller needs next: the identifier prefix the event belongs to and the event's own SAID, which is
-/// what the following event references as its prior digest.
+/// A finished, serialized KERI key event: wire bytes plus its identifier prefix and SAID.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct KeyEvent {
     serialized: SerializedEvent,
@@ -82,26 +71,16 @@ impl KeyEvent {
         &self.serialized
     }
 
-    /// Returns the identifier prefix this event belongs to.
-    ///
-    /// For an inception event this is the prefix the builder derived; for every other kind it is
-    /// the prefix the caller supplied.
+    /// Returns the identifier prefix (derived for inception, caller-supplied otherwise).
     #[must_use]
     pub const fn identifier(&self) -> &IdentifierPrefix {
         &self.identifier
     }
 
-    /// Returns this event's own self-addressing identifier.
+    /// Returns this event's SAID, which the next event references as its prior digest.
     ///
-    /// The next event in the log references it as its prior digest.
-    ///
-    /// How a recipient re-checks it depends on how the identifier was derived. A rotation or
-    /// interaction carries an ordinary SAID, so
-    /// [`Said::verify`](crate::said::Said::verify) recomputes it. A **self-addressing inception**
-    /// does not: its identifier and SAID fields hold the same value, and the digest is taken over
-    /// an event with *both* replaced by placeholders. Recomputing that as an ordinary SAID
-    /// replaces only the SAID field and therefore lands on a different digest, so such an event
-    /// must be checked with
+    /// Check it with [`Said::verify`](crate::said::Said::verify), except for a self-addressing
+    /// inception: its digest is taken with both `i` and `d` blanked, so use
     /// [`IdentifierPrefix::verify`](crate::prefix::IdentifierPrefix::verify) instead.
     #[must_use]
     pub const fn said(&self) -> Said {
@@ -129,9 +108,8 @@ impl KeyEvent {
 
 /// Renders a threshold the way the reference writes textual `kt` and `nt`.
 ///
-/// Numeric thresholds become bare lowercase hexadecimal text. Weighted thresholds become an array
-/// of weight strings, or an array of such arrays when there is more than one clause — the single
-/// clause is flattened exactly as the reference flattens it.
+/// Numeric: lowercase hex text. Weighted: an array of weight strings per clause, with a single
+/// clause flattened as the reference does.
 pub(crate) fn textual_threshold(threshold: &SigningThreshold) -> SadValue {
     match threshold.clauses() {
         None => SadValue::text(threshold.canonical_sith()),
@@ -171,8 +149,8 @@ pub(crate) fn integer_threshold(threshold: &SigningThreshold) -> Result<Option<S
 ///
 /// # Errors
 ///
-/// [`EventError::SigningThresholdIsZero`] for a zero threshold, and
-/// [`EventError::SigningThresholdExceedsKeys`] when the threshold needs more keys than are listed.
+/// [`EventError::SigningThresholdIsZero`] if zero; [`EventError::SigningThresholdExceedsKeys`] if
+/// it needs more keys than listed.
 pub fn check_signing_threshold(threshold: &SigningThreshold, keys: usize) -> Result<(), EventError> {
     if threshold.numeric_value() == Some(0) {
         return Err(EventError::SigningThresholdIsZero);
@@ -189,12 +167,11 @@ pub fn check_signing_threshold(threshold: &SigningThreshold, keys: usize) -> Res
 
 /// Rejects a next-key threshold that the listed digests could never satisfy.
 ///
-/// A zero threshold is allowed here and means the identifier is being abandoned: no rotation will
-/// ever be accepted.
+/// Zero is allowed: it abandons the identifier.
 ///
 /// # Errors
 ///
-/// [`EventError::NextThresholdExceedsDigests`] when the threshold needs more digests than are listed.
+/// [`EventError::NextThresholdExceedsDigests`] if it needs more digests than listed.
 pub fn check_next_threshold(threshold: &SigningThreshold, digests: usize) -> Result<(), EventError> {
     let available = u128::try_from(digests).map_err(|_| EventError::ValueOutOfRange {
         context: "next-key digest count",
@@ -263,14 +240,11 @@ pub(crate) fn sequence_value(sequence_number: u128) -> SadValue {
     SadValue::text(CesrNumber::new(sequence_number).hex())
 }
 
-/// Rejects a witness list holding the same identifier twice.
-///
-/// Returns the prefixes as qualified Base64, in order, for the caller to write into the event under
-/// `label`.
+/// Rejects a witness list with a repeated identifier; returns the prefixes as qb64, in order.
 ///
 /// # Errors
 ///
-/// [`EventError::DuplicateWitness`] naming `label` when a prefix repeats, or the prefix error when one
+/// [`EventError::DuplicateWitness`] naming `label` if a prefix repeats; the prefix error if one
 /// cannot be encoded.
 pub fn check_distinct(prefixes: &[IdentifierPrefix], label: &'static str) -> Result<Vec<String>, EventError> {
     let mut seen = Vec::with_capacity(prefixes.len());
@@ -284,10 +258,7 @@ pub fn check_distinct(prefixes: &[IdentifierPrefix], label: &'static str) -> Res
     Ok(seen)
 }
 
-/// Rejects a witness threshold that the resulting witness set could never meet.
-///
-/// With no witnesses only zero fits; otherwise the threshold must lie between one and the witness
-/// count.
+/// Rejects a witness threshold outside `1..=witnesses` (or nonzero with no witnesses).
 ///
 /// # Errors
 ///

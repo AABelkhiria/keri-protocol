@@ -119,8 +119,7 @@ fn fixture_metadata_matches_the_pinned_reference() -> Result<(), Box<dyn Error>>
     Ok(())
 }
 
-/// The evidence behind this item's `N/A` decisions: the reference has no receipt, query, or
-/// key-state builder to port, and the `qry` ilk is absent from its table entirely.
+/// The reference has no receipt, query, or key-state builder, and no `qry` ilk.
 #[test]
 fn the_reference_exports_only_one_supporting_builder() -> Result<(), Box<dyn Error>> {
     let fixture = fixture()?;
@@ -128,8 +127,7 @@ fn the_reference_exports_only_one_supporting_builder() -> Result<(), Box<dyn Err
         fixture.exported_builders,
         ["ample", "incept", "interact", "messagize", "reply", "rotate"]
     );
-    // Four of these are key-event builders and `messagize` is attachment composition, leaving
-    // `reply` alone here.
+    // Only `reply` belongs here; the rest are key-event builders and `messagize`.
     for absent in ["receipt", "query", "state", "keyState", "ksn"] {
         assert!(
             !fixture.exported_builders.iter().any(|name| name == absent),
@@ -227,8 +225,7 @@ fn reference_quirks_are_pinned_and_safely_diverged() -> Result<(), Box<dyn Error
     assert!(attributes.number.contains(r#""a":42"#));
     assert_ne!(attributes.note, "");
     assert_ne!(attributes.rust_decision, "");
-    // The Rust builder takes a `Sad`, so a bare scalar cannot be supplied at all; the closest
-    // expressible message wraps it, which is a different -- and well-formed -- document.
+    // A bare scalar is unrepresentable; the closest expressible message wraps it.
     let mut wrapped = Sad::new();
     wrapped.insert("value", SadValue::text("hello"))?;
     let reply = ReplyBuilder::new("/x", stamp.clone()).attributes(wrapped).build()?;

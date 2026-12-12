@@ -62,8 +62,8 @@ fn check(event: &KeyEvent) {
     }
     assert_eq!(event.sad().get_text("t"), Some(event.kind().as_str()));
 
-    // A self-addressing inception commits to itself through the prefix derivation, which dummies
-    // both identifier fields; every other event carries an ordinary SAID.
+    // A self-addressing inception commits via prefix derivation (both identifier fields dummied);
+    // every other event carries an ordinary SAID.
     if event.identifier().is_digestive() && event.kind().as_str() == "icp" {
         assert!(
             event
@@ -115,7 +115,7 @@ fuzz_target!(|data: &[u8]| {
         ThresholdEncoding::Integer
     };
 
-    // Hostile parameter combinations must either build a valid event or fail with a typed error.
+    // Hostile parameters build a valid event or fail with a typed error.
     let mut inception = InceptionBuilder::new(keys.clone())
         .next_key_digests(digests.clone())
         .witnesses(witnesses.clone())

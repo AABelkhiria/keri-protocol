@@ -24,10 +24,9 @@ serialized bytes, byte size, `size` accessor value, and derived version string:
 
 - `pinned_inception` — the 211-byte inception event whose raw bytes the unit test asserts verbatim.
 - `pinned_non_ascii_anchor` — the 313-byte `Lenksjö` case. The unit test reaches it only after two
-  `Prefixer` derivations have rewritten `i` and `d` in place, so the generator reproduces that
-  mutation sequence and records the resulting data verbatim. `blake3_prefix` pins the prefix the
-  unit test asserts, which proves the sequence was reproduced exactly; Rust consumes the recorded
-  values here; prefix derivation is pinned by `fixtures/prefix/`.
+  `Prefixer` derivations rewrite `i` and `d` in place, so the generator reproduces that sequence
+  and records the result verbatim; `blake3_prefix`, the prefix the test asserts, proves it was
+  reproduced exactly. Prefix derivation itself is pinned by `fixtures/prefix/`.
 - `pinned_interaction` — the 315-byte interaction event used for sequence-number and parse
   coverage.
 
@@ -42,9 +41,8 @@ version string, and an unsupported serialization kind.
 ## Reference quirks recorded as safe Rust divergences
 
 - **Numeric key hoisting** — JavaScript objects order array-index-like keys (`"0"`, `"1"`)
-  numerically ahead of the rest, so `JSON.stringify` reorders them. keripy, the protocol's
-  reference implementation, uses insertion-ordered dicts, so this is a JavaScript artifact rather
-  than protocol order and Rust preserves insertion order.
+  numerically ahead of the rest, so `JSON.stringify` reorders them. keripy uses insertion-ordered
+  dicts, so this is a JavaScript artifact and Rust preserves insertion order.
 - **Duplicate field labels** — `JSON.parse` keeps the last value at the first position; Rust
   rejects the ambiguity rather than silently discarding a value.
 - **Number renormalization** — parse/stringify re-spells numbers through IEEE-754 (`1.50` to

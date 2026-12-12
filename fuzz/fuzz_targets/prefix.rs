@@ -24,8 +24,7 @@ fn with_field(sad: &Sad, label: &str, value: &str) -> Option<Sad> {
 }
 
 fuzz_target!(|data: &[u8]| {
-    // Hostile qualified text may only ever produce a typed error or a prefix that reproduces the
-    // exact text it was parsed from; nothing is silently repaired.
+    // Hostile text yields a typed error or a prefix reproducing it exactly; nothing is repaired.
     if let Ok(text) = core::str::from_utf8(data)
         && let Ok(prefix) = IdentifierPrefix::from_qb64(text)
     {
@@ -37,8 +36,8 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(prefix.is_digestive(), prefix.derivation().is_digestive());
     }
 
-    // Hostile inception data must derive deterministically or fail cleanly, and anything derived
-    // must verify against the event that commits to it.
+    // Hostile inception data derives deterministically or fails cleanly; anything derived
+    // verifies against its event.
     if let Ok(sad) = Sad::from_json_bytes(data) {
         for derivation in PrefixDerivation::ALL {
             let Ok(prefix) = IdentifierPrefix::derive(&sad, derivation) else {
@@ -59,7 +58,7 @@ fuzz_target!(|data: &[u8]| {
             );
 
             // Completing the event cannot change the prefix: the placeholder is exactly as wide
-            // as the prefix that replaces it. This is the invariant a peer depends on.
+            // as the prefix.
             let completed = if prefix.is_digestive() {
                 with_field(&sad, "i", &qb64).and_then(|filled| with_field(&filled, "d", &qb64))
             } else {

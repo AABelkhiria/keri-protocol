@@ -16,8 +16,8 @@ keripy's `Revery.acceptReply` is the reference for `src/event/reply/acceptance.r
 
 ## Generation
 
-keripy is pinned by commit in `tools/reference-vectors/pyproject.toml` and locked, with hashes, in
-`uv.lock` beside it; `uv` installs it and a matching Python. From the repository root:
+keripy is pinned in `tools/reference-vectors/pyproject.toml` and locked in `uv.lock` beside it.
+From the repository root:
 
 ```bash
 uv sync --locked --project tools/reference-vectors
@@ -25,23 +25,21 @@ uv run --project tools/reference-vectors python tools/reference-vectors/acceptan
 uv run --project tools/reference-vectors python tools/reference-vectors/acceptance_keripy.py --check   # verify determinism
 ```
 
-Set `DYLD_LIBRARY_PATH=/opt/homebrew/lib` (or your libsodium location) if pysodium cannot find
-libsodium on its own.
+If pysodium cannot find libsodium, set `DYLD_LIBRARY_PATH=/opt/homebrew/lib` or your equivalent.
 
 ## How the decisions were recorded
 
-The generator opens a temporary keripy `Habery` from a fixed salt and makes two real
-transferable identifiers: `single`, one key, which then rotates and interacts, and `double`, two
-keys with a threshold of two. A witness and a stranger are non-transferable keys from fixed seeds.
-Every reply is a `/loc/scheme` reply stamped at one of three fixed seconds.
+The generator opens a temporary keripy `Habery` from a fixed salt with two transferable
+identifiers: `single` (one key, later rotated and interacted) and `double` (two keys, threshold
+two). A witness and a stranger are non-transferable keys from fixed seeds. Every reply is a
+`/loc/scheme` reply stamped at one of three fixed seconds.
 
-Each case runs keripy's `Revery.acceptReply` unmodified against that database. When a case has a
-`prior`, keripy first accepts the prior reply, so it is stored exactly as keripy stores it, and the
-new reply is then judged against it. `escrowReply` is the one method intercepted, to record that
-keripy set the reply aside rather than storing it.
+Each case runs keripy's `Revery.acceptReply` unmodified. A case's `prior`, if any, is accepted
+first and the new reply judged against it. Only `escrowReply` is intercepted, to record that keripy
+escrowed the reply.
 
 `signer_events` records both identifiers' key event logs, which the Rust test serves through
-`SignerEvents` exactly as keripy reads them from its database.
+`SignerEvents`.
 
 ## Contents
 
@@ -61,7 +59,7 @@ input:
   earlier; skipped when signed by another key or when the signature does not verify.
 
 `reference_quirk_index_out_of_range` records keripy raising `IndexError` for a signature whose
-index is past the end of the key list. The Rust port skips that signature and, with nothing else
-in the group, refuses with `NoVerifiedSignatures`.
+index is past the end of the key list. Rust skips that signature and, with nothing else in the
+group, refuses with `NoVerifiedSignatures`.
 
 Rust tests consume the checked-in fixture and require neither Python nor network access.

@@ -20,10 +20,9 @@ numeric thresholds, exact decimal normalization, zero weights, and numeric limen
 consume the checked-in fixture and require neither Node nor network access.
 
 The reference uses MathJS fractions but converts clause sums and satisfaction weights to JavaScript
-numbers. Rust stores reduced `u128` rationals and performs checked exact addition. Individual KERI
-weights are restricted to the protocol range `0..=1`; the reference accepts negative and
-greater-than-one weights, which are recorded as unsafe compatibility divergences. Rust also rejects
-partial hexadecimal parsing and out-of-range signature indices. The pinned reference emits numeric
-limen but cannot reconstruct `Tholder` from its own output because its `CesrNumber` raw constructor
-rejects; Rust safely completes strict numeric limen parsing. Weighted Bexter-backed limen remains
-unimplemented in both ports.
+numbers; Rust stores reduced `u128` rationals with checked exact addition. Rust restricts weights
+to the protocol range `0..=1` (the reference accepts negative and greater-than-one weights,
+recorded as unsafe divergences) and rejects partial hexadecimal parsing and out-of-range signature
+indices. The reference emits numeric limen but cannot rebuild `Tholder` from its own output,
+because its `CesrNumber` raw constructor rejects it; Rust parses numeric limen strictly. Weighted
+Bexter-backed limen is unimplemented in both.

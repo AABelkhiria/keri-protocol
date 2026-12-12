@@ -1,16 +1,15 @@
 """Generates and checks message-stream vectors from the pinned keripy.
 
-signify-ts never parses a KERI stream -- KERIA does that for it -- so the stream walker in
-``src/stream.rs`` is verified against keripy's ``Parser.msgParsator``. Every case here is a
-complete stream built with keripy's own primitives, then fed to keripy's parser, which records what
-it dispatched to its event, receipt, reply and query processors. keripy is pinned in
-``pyproject.toml`` and ``uv.lock`` beside this file; run from the repository root:
+signify-ts never parses a KERI stream (KERIA does), so ``src/stream.rs`` is verified against
+keripy's ``Parser.msgParsator``: each case is a stream built with keripy's primitives and fed to
+its parser, recording what it dispatched. keripy is pinned in ``pyproject.toml`` and ``uv.lock``
+beside this file; run from the repository root:
 
     uv sync --locked --project tools/reference-vectors
     DYLD_LIBRARY_PATH=/opt/homebrew/lib uv run --project tools/reference-vectors \\
         python tools/reference-vectors/stream_keripy.py --write   # or --check
 
-``DYLD_LIBRARY_PATH`` is only needed where pysodium cannot find libsodium on its own.
+``DYLD_LIBRARY_PATH`` is only needed if pysodium cannot find libsodium.
 """
 
 import json
@@ -19,11 +18,21 @@ import sys
 
 from keri import kering
 from keri.core import eventing, parsing, serdering
-from keri.core.coring import Dater, MtrDex, Pather, Prefixer, Saider, Seqner
+from keri.core.coring import (
+    Dater,
+    Diger,
+    MtrDex,
+    Pather,
+    Prefixer,
+    Saider,
+    Seqner,
+    Texter,
+)
 from keri.core.counting import Codens, Counter
 from keri.core.eventing import SealEvent, SealLast
 from keri.core.indexing import Siger
 from keri.core.signing import Signer
+from keri.peer import exchanging
 
 from reference import REFERENCE_SHA, REFERENCE_VERSION
 
@@ -93,6 +102,12 @@ class Capture:
 
     def processEvent(self, serder, sigers=None, wigers=None, delseqner=None, delsaider=None,
                      firner=None, dater=None, **kwa):
+        # Exchanger.processEvent also takes these; record them only when passed.
+        extra = {}
+        if "cigars" in kwa:
+            extra["cigars"] = self._cigars(kwa["cigars"])
+        if "essrs" in kwa:
+            extra["essrs"] = [texter.raw.hex() for texter in kwa["essrs"]]
         self.calls.append({
             "method": "processEvent",
             "said": serder.said,
@@ -102,6 +117,7 @@ class Capture:
                 {"sequence_number": delseqner.sn, "said": delsaider.qb64} if delseqner is not None else None
             ),
             "first_seen": {"ordinal": firner.sn, "datetime": dater.dts} if firner is not None else None,
+            **extra,
         })
 
     def processAttachedReceiptCouples(self, serder, cigars, **kwa):
@@ -175,7 +191,7 @@ class WaitingForBytes(Exception):
 
 
 def expected(*, controller=(), witness=(), couples=(), quadruples=(), first_seen=(), transferable=(),
-             last=(), seal_couples=(), seal_triples=(), pathed=(), pipelined=False):
+             last=(), seal_couples=(), seal_triples=(), pathed=(), essrs=(), pipelined=False):
     return {
         "pipelined": pipelined,
         "controller_signatures": list(controller),
@@ -188,6 +204,7 @@ def expected(*, controller=(), witness=(), couples=(), quadruples=(), first_seen
         "seal_source_couples": list(seal_couples),
         "seal_source_triples": list(seal_triples),
         "pathed_material": list(pathed),
+        "essr_payloads": list(essrs),
     }
 
 
@@ -266,6 +283,15 @@ def main():
     query = eventing.query(route="ksn", query={"i": serder.pre, "src": witnesses[0].verfer.qb64}, stamp=DATETIME)
     query_siger = endorser.sign(ser=query.raw, index=0)
 
+    # An ESSR request whose body names the digest of its `-Z` payloads.
+    essr_raws = [b"sealed payload", b""]
+    essr_exn, _ = exchanging.exchange(route="/essr/req", sender=witnesses[0].verfer.qb64,
+                                      diger=Diger(ser=b"".join(essr_raws), code=MtrDex.Blake3_256),
+                                      modifiers={"src": witnesses[0].verfer.qb64, "dest": endorser_pre},
+                                      date=DATETIME)
+    essr_cigar = witnesses[0].sign(ser=essr_exn.raw)
+    essr_group = counter("ESSRPayloadGroup", len(essr_raws)) + b"".join(Texter(raw=raw).qb64b for raw in essr_raws)
+
     cases = [
         case("controller_only", [
             message(serder, messagize(sigers=[controller]), expected(controller=[controller.qb64])),
@@ -315,6 +341,11 @@ def main():
                     expected(transferable=[reply_group],
                              couples=[{"verifier": reply_cigar.verfer.qb64, "signature": reply_cigar.qb64}])),
         ]),
+        case("exchange_with_essr_payload_group", [
+            message(essr_exn, attachments_of(eventing.messagize(essr_exn, cigars=[essr_cigar]), essr_exn) + essr_group,
+                    expected(couples=[{"verifier": essr_cigar.verfer.qb64, "signature": essr_cigar.qb64}],
+                             essrs=[raw.hex() for raw in essr_raws])),
+        ]),
         case("query_with_last_establishment_group", [
             message(query, attachments_of(eventing.messagize(query, sigers=[query_siger], seal=SealLast(i=endorser_pre)), query),
                     expected(last=[{"identifier": endorser_pre, "signatures": [query_siger.qb64]}])),
@@ -347,6 +378,9 @@ def main():
                       counter("ControllerIdxSigs", 1) + controller.qb64b + event, "UnexpectedStreamStart"),
         rejected_case("big_attachment_group",
                       event + counter("BigAttachmentGroup", 1) + counter("ControllerIdxSigs", 0), "UnsupportedGroup"),
+        rejected_case("big_essr_payload_group",
+                      event + messagize(sigers=[controller]) + counter("BigESSRPayloadGroup", 1)
+                      + Texter(raw=b"sealed payload").qb64b, "UnsupportedGroup"),
         rejected_case("witness_group_inside_last_establishment_group",
                       event + counter("TransLastIdxSigGroups", 1) + prefixer(endorser_pre)
                       + counter("WitnessIdxSigs", 1) + wigers[0].qb64b, "UnexpectedGroup"),

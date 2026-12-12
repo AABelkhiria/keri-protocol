@@ -1,25 +1,12 @@
 //! Exchange (`exn`) messages.
 //!
-//! An exchange message is how one controller sends another a routed, self-addressing payload:
-//! multisig coordination, IPEX credential negotiation, and anything else that travels between
-//! agents rather than into a key event log. Besides its own attributes it may carry *embedded*
-//! messages — an inception event, a credential, a TEL event — and, for each embed, the CESR
-//! attachments that authorise it.
+//! A routed payload between controllers (multisig, IPEX), optionally embedding messages with the
+//! attachments that authorise them. Each embed's attachments are *transposed*: prefixed with the
+//! path `-e-<label>` and wrapped in a pathed-material counter, then appended after the sender's
+//! signatures.
 //!
-//! Those attachments cannot simply be concatenated, because the embed no longer sits at the top of
-//! a stream: each one is *transposed* by prefixing it with the attachment path naming the field it
-//! belongs to (`-e-<label>`) and wrapping the result in a pathed-material counter. The builder
-//! therefore produces two things — the serialized `exn` and a separate transposed attachment
-//! stream — which the sender concatenates after its own signatures.
-//!
-//! This module ports the pure `exchange(...)` function of `src/keri/app/exchanging.ts`. The
-//! `Exchanges` class around it is transport, and the typed route table belongs to the client;
-//! neither lives here.
-//!
-//! Reading is the inverse: [`ExchangeMessage::from_serialized`] checks a received `exn` as keripy's
-//! `SerderKERI` does, and [`ExchangeMessage::embedded`] hands each embedded message back with the
-//! attachments its pathed material group carried, as `cloneMessage` in keripy's
-//! `src/keri/peer/exchanging.py` does.
+//! Ports signify-ts `exchange(...)`. [`ExchangeMessage::from_serialized`] checks a received `exn`
+//! as keripy's `SerderKERI` does; [`ExchangeMessage::embedded`] mirrors keripy's `cloneMessage`.
 
 use keri_cesr::counter::{Counter, CounterCode};
 use keri_cesr::crypto::digest::DigestAlgorithm;
@@ -61,23 +48,13 @@ const FIELD_LABELS: [&str; 11] = [
     EMBEDS_LABEL,
 ];
 
-/// Largest embed label this builder accepts, in bytes.
-///
-/// Labels in use are three- or four-character message kinds such as `acdc` or `icp`; this
-/// ceiling exists because the label is written into an attachment path, where an unbounded one
-/// would inflate every transposed group.
+/// Largest embed label accepted, in bytes; labels are written into every transposed path.
 pub const MAX_EMBED_LABEL_BYTES: usize = 64;
 
-/// One message embedded in an exchange, with the attachments that authorise it.
+/// One message embedded in an exchange's `e` block under `label`, with attachments transposed
+/// under `-e-<label>`.
 ///
-/// The embedded message is written into the exchange's `e` block under `label`, and its
-/// attachments — if any — are transposed into the exchange's attachment stream under the path
-/// `-e-<label>`.
-///
-/// The label is validated as an attachment-path component at construction, so a label that would
-/// produce an ambiguous or unencodable path cannot reach a message: a label such as `a-b` would
-/// yield the path `-e-a-b`, which parses back as three components naming a different field
-/// entirely.
+/// The label must be a single path component: `a-b` would yield `-e-a-b`, naming another field.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExchangeEmbed {
     label: String,
@@ -90,17 +67,15 @@ impl ExchangeEmbed {
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::EmbedLabelTooLong`] above [`MAX_EMBED_LABEL_BYTES`],
-    /// [`EventError::ReservedEmbedLabel`] for the identifier and version labels, which the embeds
-    /// block writes itself, and [`EventError::InvalidEmbedLabel`] for a label that is not a usable
-    /// attachment-path component.
+    /// [`EventError::EmbedLabelTooLong`] above [`MAX_EMBED_LABEL_BYTES`];
+    /// [`EventError::ReservedEmbedLabel`] for `d` or `v`; [`EventError::InvalidEmbedLabel`] if not
+    /// a valid path component.
     pub fn new(label: impl Into<String>, event: &SerializedEvent) -> Result<Self, EventError> {
         let label = label.into();
         if label.len() > MAX_EMBED_LABEL_BYTES {
             return Err(EventError::EmbedLabelTooLong { length: label.len() });
         }
-        // `d` holds the embeds block's own SAID; a `v` at that level makes the block look like a
-        // versioned message to the sizing step.
+        // `d` is the block's SAID; `v` would make the block look versioned when sized.
         for reserved in [DEFAULT_SAID_LABEL, VERSION_LABEL] {
             if label == reserved {
                 return Err(EventError::ReservedEmbedLabel { label: reserved });
@@ -117,22 +92,17 @@ impl ExchangeEmbed {
         })
     }
 
-    /// Attaches the CESR material that authorises this embed.
-    ///
-    /// The attachment is the raw group stream — indexed signatures, seals, receipt couples — as a
-    /// [`SignedMessage`](crate::attachment::SignedMessage)'s
-    /// [`attachments`](crate::attachment::SignedMessage::attachments) half produces it.
+    /// Attaches the CESR groups authorising this embed, as
+    /// [`SignedMessage::attachments`](crate::attachment::SignedMessage::attachments) produces.
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::NonIntegralAttachment`] unless the attachment is a whole number of
-    /// quadlets, [`EventError::InvalidAttachmentText`] for a byte outside the CESR text domain,
-    /// and [`EventError::AttachmentTooLarge`] when the transposed group would need more quadlets
-    /// than its counter can express.
+    /// [`EventError::NonIntegralAttachment`] unless whole quadlets;
+    /// [`EventError::InvalidAttachmentText`] for a non-CESR-text byte;
+    /// [`EventError::AttachmentTooLarge`] if the transposed group overflows its counter.
     pub fn with_attachment(mut self, attachment: impl Into<Vec<u8>>) -> Result<Self, EventError> {
         let attachment = attachment.into();
-        // Validate eagerly so an unusable attachment is rejected where it is supplied rather than
-        // at build time.
+        // Validate here rather than at build time.
         transpose(&self.label, &attachment)?;
         self.attachment = Some(attachment);
         Ok(self)
@@ -157,10 +127,8 @@ impl ExchangeEmbed {
     }
 }
 
-/// A finished, serialized exchange message and its transposed attachments.
-///
-/// The two halves stay separate: the reference returns them as a pair, and the sender signs the
-/// serialized message but appends the transposed stream after those signatures.
+/// A serialized exchange message and its transposed attachments, kept separate because the sender
+/// signs only the message and appends the transposed stream after its signatures.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExchangeMessage {
     serialized: SerializedEvent,
@@ -171,21 +139,15 @@ pub struct ExchangeMessage {
 impl ExchangeMessage {
     /// Reads a received exchange message, checking its kind, field layout and SAID.
     ///
-    /// The transposed attachments arrive separately, as the pathed material groups behind the
-    /// message in its stream, so [`Self::attachments`] is empty on a message read this way; pass
-    /// the groups to [`Self::embedded`].
-    ///
-    /// The sender, recipient and prior are kept as written: keripy does not validate them on an
-    /// `exn`, and an empty recipient or prior is how it writes an absent one.
+    /// [`Self::attachments`] is empty here; pass the stream's pathed groups to [`Self::embedded`].
+    /// Sender, recipient and prior are kept as written, as keripy does (empty means absent).
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::UnexpectedProtocol`] for a message of another protocol,
-    /// [`EventError::UnexpectedKind`] for another message kind,
-    /// [`EventError::UnexpectedFieldLayout`] when the fields are not exactly
-    /// `v, t, d, i, rp, p, dt, r, q, a, e` in that order, [`EventError::UnexpectedFieldShape`] when
-    /// a field has the wrong shape, [`EventError::RouteTooLong`] for an overlong route, and layered
-    /// [`EventError::Said`] failures when `d` is malformed or does not match the message.
+    /// [`EventError::UnexpectedProtocol`]; [`EventError::UnexpectedKind`];
+    /// [`EventError::UnexpectedFieldLayout`] unless fields are exactly
+    /// `v, t, d, i, rp, p, dt, r, q, a, e`; [`EventError::UnexpectedFieldShape`];
+    /// [`EventError::RouteTooLong`]; [`EventError::Said`] if `d` is malformed or does not match.
     pub fn from_serialized(serialized: SerializedEvent) -> Result<Self, EventError> {
         let fields = serialized.sad();
         if serialized.protocol() != Protocol::Keri {
@@ -253,7 +215,7 @@ impl ExchangeMessage {
         self.serialized.sad()
     }
 
-    /// Borrows the serialized message, for version-string and parsing access.
+    /// Borrows the serialized message.
     #[must_use]
     pub const fn serialized(&self) -> &SerializedEvent {
         &self.serialized
@@ -265,10 +227,7 @@ impl ExchangeMessage {
         self.said
     }
 
-    /// Returns the transposed attachment stream, empty when no embed carried attachments.
-    ///
-    /// These are *not* the sender's own signatures over this message. They authorise the embedded
-    /// messages, and are appended after the sender's signature groups.
+    /// Returns the transposed attachment stream for the embeds (not the sender's signatures).
     #[must_use]
     pub fn attachments(&self) -> &[u8] {
         &self.attachments
@@ -310,14 +269,13 @@ impl ExchangeMessage {
         self.sad().get(MODIFIERS_LABEL).and_then(SadValue::as_map)
     }
 
-    /// Borrows the attributes: usually a block of fields, or the SAID of a payload carried
-    /// elsewhere. Their shape is not checked.
+    /// Borrows the attributes (usually a block or a payload SAID); shape is not checked.
     #[must_use]
     pub fn attributes(&self) -> Option<&SadValue> {
         self.sad().get(ANCHORS_LABEL)
     }
 
-    /// Borrows the embeds block, which ends with its own SAID when it is not empty.
+    /// Borrows the embeds block, ending with its own SAID when nonempty.
     #[must_use]
     pub fn embeds(&self) -> Option<&Sad> {
         self.sad().get(EMBEDS_LABEL).and_then(SadValue::as_map)
@@ -329,8 +287,8 @@ impl ExchangeMessage {
     ///
     /// # Errors
     ///
-    /// Returns an error when a group has no valid path, or its path does not name an embedded
-    /// message.
+    /// [`EventError::Cesr`] if a group has no valid path; [`EventError::UnknownEmbedLabel`] or
+    /// [`EventError::NestedEmbedPath`] if its path does not name an embedded message.
     pub fn embedded(&self, pathed: &[PathedMaterial]) -> Result<Vec<EmbeddedMessage>, EventError> {
         let mut embedded = Vec::new();
         for (label, value) in self.embeds().into_iter().flat_map(Sad::entries) {
@@ -405,7 +363,7 @@ impl EmbeddedMessage {
         &self.label
     }
 
-    /// Returns the embedded message's bytes, exactly as they sit inside the exchange.
+    /// Returns the embedded message's bytes as they sit inside the exchange.
     #[must_use]
     pub fn raw(&self) -> &[u8] {
         &self.raw
@@ -423,7 +381,7 @@ impl EmbeddedMessage {
         &self.attachments
     }
 
-    /// Returns the message followed by its attachments, the stream a parser reads it from.
+    /// Returns the message followed by its attachments.
     #[must_use]
     pub fn stream(&self) -> Vec<u8> {
         [self.raw.as_slice(), self.attachments.as_slice()].concat()
@@ -477,13 +435,7 @@ pub struct ExchangeBuilder {
 }
 
 impl ExchangeBuilder {
-    /// Starts an exchange message from `sender` to `recipient`, stamped at `timestamp`.
-    ///
-    /// All four are required, as the validated types the protocol means; a caller that wants
-    /// "now" formats it and parses a [`Timestamp`].
-    ///
-    /// The route is a plain string; the typed route table — the multisig and IPEX constants —
-    /// belongs to the client.
+    /// Starts an exchange message on `route` from `sender` to `recipient`, stamped at `timestamp`.
     #[must_use]
     pub fn new(
         route: impl Into<String>,
@@ -503,10 +455,8 @@ impl ExchangeBuilder {
         }
     }
 
-    /// Names the exchange message this one replies to.
-    ///
-    /// IPEX chains its steps this way: an offer names the apply it answers, an agree names the
-    /// offer, and so on. Absent by default, written as an empty field.
+    /// Names the exchange message this one replies to, as IPEX chains its steps. Absent (an empty
+    /// field) by default.
     #[must_use]
     pub const fn prior(mut self, prior: Said) -> Self {
         self.prior = Some(prior);
@@ -515,8 +465,7 @@ impl ExchangeBuilder {
 
     /// Sets the message's attributes; empty by default.
     ///
-    /// The recipient is written into this block first, so the payload may not carry the
-    /// identifier label itself.
+    /// The recipient is written first as `i`, so the payload may not carry `i`.
     #[must_use]
     pub fn payload(mut self, payload: Sad) -> Self {
         self.payload = payload;
@@ -541,19 +490,16 @@ impl ExchangeBuilder {
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::RouteTooLong`] for a route above [`MAX_ROUTE_BYTES`],
-    /// [`EventError::PayloadOverridesRecipient`] for a payload carrying the identifier label,
-    /// [`EventError::DuplicateEmbedLabel`] for repeated embeds, the attachment failures listed on
-    /// [`ExchangeEmbed::with_attachment`], and layered [`EventError::Said`], [`EventError::Sad`],
-    /// [`EventError::Prefix`], [`EventError::Cesr`], or [`EventError::Serialization`] failures for
-    /// material that cannot be encoded.
+    /// [`EventError::RouteTooLong`] above [`MAX_ROUTE_BYTES`];
+    /// [`EventError::PayloadOverridesRecipient`] if the payload has `i`;
+    /// [`EventError::DuplicateEmbedLabel`]; the errors of [`ExchangeEmbed::with_attachment`];
+    /// layered encoding failures.
     pub fn build(self) -> Result<ExchangeMessage, EventError> {
         if self.route.len() > MAX_ROUTE_BYTES {
             return Err(EventError::RouteTooLong {
                 length: self.route.len(),
             });
         }
-        // A payload field may not replace the addressee the attribute block names.
         if self.payload.contains(IDENTIFIER_LABEL) {
             return Err(EventError::PayloadOverridesRecipient {
                 label: IDENTIFIER_LABEL,
@@ -608,10 +554,9 @@ impl ExchangeBuilder {
         })
     }
 
-    /// Builds the embeds block and the transposed attachment stream together.
+    /// Builds the embeds block and the transposed attachment stream.
     ///
-    /// A nonempty block carries its own SAID in a trailing identifier field, exactly as the
-    /// reference appends one after the embeds themselves.
+    /// A nonempty block ends with its own SAID, as in the reference.
     fn build_embeds(&self) -> Result<(Sad, Vec<u8>), EventError> {
         let mut block = Sad::new();
         let mut attachments = Vec::new();
@@ -637,8 +582,7 @@ impl ExchangeBuilder {
     }
 }
 
-/// Transposes one embed's attachments: the pathed-material counter, the attachment path naming the
-/// embed's field, then the attachment itself.
+/// Transposes one embed's attachments: pathed-material counter, path, attachment.
 fn transpose(label: &str, attachment: &[u8]) -> Result<Vec<u8>, EventError> {
     if !attachment.len().is_multiple_of(4) {
         return Err(EventError::NonIntegralAttachment {
@@ -661,7 +605,7 @@ fn transpose(label: &str, attachment: &[u8]) -> Result<Vec<u8>, EventError> {
     pathed.extend_from_slice(attachment);
 
     let code = CounterCode::PATHED_MATERIAL_QUADLETS;
-    // Both lengths are quadlet-aligned, so the division is exact.
+    // Both lengths are quadlet-aligned.
     let quadlets = pathed.len() / 4;
     let count = u32::try_from(quadlets)
         .ok()
@@ -685,9 +629,9 @@ mod tests {
     const SENDER: &str = "EIflL4H4134zYoRM6ls6Q086RLC_BhfNFh5uk-WxvhsL";
     const RECIPIENT: &str = "EAKUR-LmLHWMwXTLWQ1QjxHrihBmwwrV2tYaSG7hOrWj";
     const STAMP: &str = "2023-08-30T17:22:54.183000+00:00";
-    /// A registry-inception event with the shape the pinned `test/app/exchanging.test.ts` embeds.
+    /// Shaped as the `vcp` signify-ts `test/app/exchanging.test.ts` embeds.
     const VCP: &str = r#"{"v":"KERI10JSON000049_","t":"vcp","d":"","i":"","s":"0","bt":"0","b":[]}"#;
-    /// A controller signature group, as `SignedMessage::attachments` produces one.
+    /// A controller signature group.
     const ATTACHMENT: &str =
         "-AABAAAPkMTS3LrrhVuQB0k4UndDN0xIfEiKYaN7rTlQ_q9ImnBcugwNO8VWTALXzWoaldJEC1IOpEGkEnjZfxxIleoI";
 
@@ -734,7 +678,7 @@ mod tests {
             .get("a")
             .and_then(SadValue::as_map)
             .ok_or("no attributes")?;
-        // The recipient comes first, then the payload in its own order.
+        // Recipient first, then the payload.
         let labels: Vec<&str> = attributes.entries().map(|(label, _)| label).collect();
         assert_eq!(labels, ["i", "m"]);
         assert_eq!(attributes.get_text("i"), Some(RECIPIENT));
@@ -743,7 +687,6 @@ mod tests {
 
     #[test]
     fn a_payload_may_not_replace_the_recipient() -> Result<(), Box<dyn Error>> {
-        // This field would readdress the attribute block while `rp` still names someone else.
         let mut payload = Sad::new();
         payload.insert("i", SadValue::text("EOTHERTHANTHERECIPIENT"))?;
         assert!(matches!(
@@ -770,7 +713,7 @@ mod tests {
         let message = builder()?.build()?;
         assert!(core::str::from_utf8(message.raw())?.contains(r#""q":{}"#));
         assert!(core::str::from_utf8(message.raw())?.contains(r#""e":{}"#));
-        // An empty embeds block carries no SAID of its own, as upstream.
+        // An empty embeds block has no SAID.
         let embeds = message.sad().get("e").and_then(SadValue::as_map).ok_or("no embeds")?;
         assert!(embeds.is_empty());
         assert_eq!(message.attachments(), b"");
@@ -786,7 +729,6 @@ mod tests {
         let labels: Vec<&str> = embeds.entries().map(|(label, _)| label).collect();
         assert_eq!(labels, ["vcp", "d"]);
 
-        // The block's identifier commits to the block, and the embedded event survives untouched.
         let claimed = Said::from_qb64(embeds.get_text("d").ok_or("no embeds identifier")?)?;
         claimed.verify(embeds, DEFAULT_SAID_LABEL, SaidVerification::strict())?;
         let carried = embeds.get("vcp").and_then(SadValue::as_map).ok_or("no embed")?;
@@ -835,8 +777,7 @@ mod tests {
 
     #[test]
     fn an_empty_attachment_still_transposes_its_path() -> Result<(), Box<dyn Error>> {
-        // An empty attachment writes the path with nothing after it, as the reference does: a
-        // group naming a field with no material is harmless and the bytes must match.
+        // The path alone, as the reference writes it.
         let event = embedded()?;
         let message = builder()?
             .embeds(vec![ExchangeEmbed::new("vcp", &event)?.with_attachment(Vec::new())?])
@@ -848,7 +789,6 @@ mod tests {
     #[test]
     fn embed_labels_are_validated_as_path_components() -> Result<(), Box<dyn Error>> {
         let event = embedded()?;
-        // `-` separates path components, so `a-b` would yield a path naming `e`, `a`, `b`.
         assert!(matches!(
             ExchangeEmbed::new("a-b", &event),
             Err(EventError::InvalidEmbedLabel { .. })
@@ -903,12 +843,11 @@ mod tests {
         let event = embedded()?;
         let embed = ExchangeEmbed::new("vcp", &event)?;
 
-        // A remainder would fall outside the quadlet count.
         assert!(matches!(
             embed.clone().with_attachment(b"-AAB-AABAB".to_vec()),
             Err(EventError::NonIntegralAttachment { label, length: 10 }) if label == "vcp"
         ));
-        // The stream is CESR text; anything else would be injected into it verbatim.
+        // Non-CESR text would be injected verbatim.
         assert!(matches!(
             embed.clone().with_attachment(br#"{"a":1}!"#.to_vec()),
             Err(EventError::InvalidAttachmentText { label, offset: 0 }) if label == "vcp"
@@ -1006,7 +945,6 @@ mod tests {
 
     #[test]
     fn error_labels_are_bounded() -> Result<(), Box<dyn Error>> {
-        // Labels come from the caller, so a long one is truncated before it reaches an error.
         let long = "a".repeat(MAX_EMBED_LABEL_BYTES);
         let event = embedded()?;
         match builder()?
@@ -1205,7 +1143,7 @@ mod tests {
         let built = builder()?.embeds(vec![embed]).build()?;
         let read = ExchangeMessage::from_serialized(built.serialized().clone())?;
 
-        // A group that opens with a signature counter instead of a path.
+        // No path.
         assert!(matches!(
             read.embedded(&pathed("-LAB-AAA")?),
             Err(EventError::Cesr { .. })
@@ -1219,7 +1157,7 @@ mod tests {
             read.embedded(&pathed(&group(&["e", "vcp", "s"])?)?),
             Err(EventError::NestedEmbedPath { .. })
         ));
-        // A path elsewhere in the message is not this reader's to judge.
+        // Paths outside `e` are ignored.
         let [only] = read
             .embedded(&pathed(&group(&["a", "i"])?)?)?
             .try_into()

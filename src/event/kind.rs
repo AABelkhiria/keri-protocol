@@ -1,18 +1,13 @@
 //! Typed KERI and ACDC event kinds (ilks).
 //!
-//! This ports the `Ilks` table of the pinned reference's `src/keri/core/core.ts`: the fourteen
-//! three-character message-type codes carried in the `t` field of KERI key events, TEL registry
-//! events, and exchange messages, plus `qry` from keripy's `Ilks`.
-//! Unknown ilk text is a typed error, never an implicit string.
+//! Ports the `Ilks` table of the reference's `src/keri/core/core.ts` (the `t` field codes of
+//! KERI, TEL and exchange messages), plus `qry` from keripy's `Ilks`.
 
 use core::fmt;
 use std::error::Error;
 use std::str::FromStr;
 
 /// One KERI or ACDC event kind, written as a three-character ilk in the event `t` field.
-///
-/// Source: the `Ilks` constant of the pinned `src/keri/core/core.ts`, in table order, followed by
-/// the query ilk from keripy's `Ilks`.
 ///
 /// ```
 /// use keri_protocol::event::kind::EventKind;
@@ -109,12 +104,11 @@ impl fmt::Display for EventKind {
 impl FromStr for EventKind {
     type Err = EventKindError;
 
-    /// Parses one complete ilk exactly as spelled in the pinned table.
+    /// Parses one ilk, exact match only.
     ///
     /// # Errors
     ///
-    /// Returns [`EventKindError::Unknown`] for any text outside the fifteen-entry table,
-    /// including empty input, different casing, and surrounding characters.
+    /// [`EventKindError::Unknown`] for any text not in the table.
     fn from_str(input: &str) -> Result<Self, Self::Err> {
         match input {
             "icp" => Ok(Self::Inception),

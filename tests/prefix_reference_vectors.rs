@@ -147,10 +147,7 @@ fn derivation_for(code: &str) -> Result<PrefixDerivation, Box<dyn Error>> {
         .ok_or_else(|| format!("fixture names unsupported derivation code {code}").into())
 }
 
-/// Rebuilds `sad` with one field replaced or appended, preserving the original field order.
-///
-/// The crate keeps in-place replacement internal, so tests reconstruct through the public
-/// insertion API rather than widening that surface.
+/// Rebuilds `sad` with one field replaced or appended, preserving field order.
 fn with_field(sad: &Sad, label: &str, value: SadValue) -> Result<Sad, Box<dyn Error>> {
     let mut rebuilt = Sad::new();
     let mut replaced = false;
@@ -246,8 +243,7 @@ fn every_reference_prefix_derives_exactly() -> Result<(), Box<dyn Error>> {
         // A derived prefix round trips through its canonical text.
         assert_eq!(IdentifierPrefix::from_qb64(&case.prefix)?, prefix, "case {}", case.name);
 
-        // Deriving again is a fixed point: the prefix does not depend on the caller's data being
-        // untouched, which is the invariant the reference breaks by mutating it.
+        // Deriving again is a fixed point; the reference breaks this by mutating its input.
         assert_eq!(
             IdentifierPrefix::derive(&sad, derivation)?,
             prefix,
@@ -281,8 +277,7 @@ fn the_hashed_preimage_matches_byte_for_byte() -> Result<(), Box<dyn Error>> {
             continue;
         };
 
-        // The placeholder is exactly as wide as the prefix that replaces it, which is what keeps
-        // the version-string size correct for the finished event.
+        // The placeholder is exactly as wide as the prefix, keeping the version-string size right.
         assert_eq!(width, case.prefix.len(), "case {}", case.name);
         assert!(
             placeholder.chars().all(|character| character == DUMMY_CHARACTER),
@@ -299,9 +294,8 @@ fn the_hashed_preimage_matches_byte_for_byte() -> Result<(), Box<dyn Error>> {
         );
         assert_eq!(expected.len(), size, "case {}", case.name);
 
-        // Rebuild the placeholder-bearing intermediate exactly as derivation does, then confirm it
-        // equals the bytes the reference hashed. This isolates the placeholder-and-size step from
-        // BLAKE3, so a mismatch points at serialization rather than at the digest.
+        // The placeholder intermediate equals the bytes the reference hashed, isolating
+        // serialization from BLAKE3.
         let sad = Sad::from_json_bytes(case.input_sad_json.as_bytes())?;
         let dummy: String = core::iter::repeat_n(DUMMY_CHARACTER, width).collect();
         let mut dummied = sad;
@@ -335,16 +329,13 @@ fn the_reference_accepts_the_events_rust_completes() -> Result<(), Box<dyn Error
         let sad = Sad::from_json_bytes(case.input_sad_json.as_bytes())?;
         let prefix = IdentifierPrefix::derive(&sad, derivation)?;
 
-        // Fill the identifier field -- and, for a digestive prefix, the SAID field -- exactly as
-        // an event builder will.
+        // Fill the identifier field, and the SAID field for a digestive prefix, as a builder will.
         let mut rust_completed = with_field(&sad, "i", SadValue::text(prefix.qb64()?))?;
         if prefix.is_digestive() {
             rust_completed = with_field(&rust_completed, "d", SadValue::text(prefix.qb64()?))?;
         }
 
-        // Those exact bytes are what the fixture handed back to the pinned reference, which
-        // re-derived the same prefix from them. Byte equality here is what makes the recorded
-        // reference acceptance a statement about the Rust artifact.
+        // The reference re-derived the same prefix from these exact bytes.
         assert_eq!(
             rust_completed.to_json_bytes()?,
             completed.completed_sad_json.as_bytes(),
@@ -385,9 +376,8 @@ fn a_completed_event_verifies_strictly() -> Result<(), Box<dyn Error>> {
         let sad = Sad::from_json_bytes(case.input_sad_json.as_bytes())?;
         let prefix = IdentifierPrefix::derive(&sad, derivation)?;
 
-        // Fill in the identifier field the way an event builder will, and, for a self-addressing
-        // prefix, the SAID field it also commits to. Substituting the prefix for the placeholder
-        // cannot change any byte count, so the derivation is unchanged.
+        // Fill the identifier field, and the SAID field for a self-addressing prefix; byte counts
+        // and so the derivation are unchanged.
         let mut completed = with_field(&sad, "i", SadValue::text(prefix.qb64()?))?;
         if prefix.is_digestive() {
             completed = with_field(&completed, "d", SadValue::text(prefix.qb64()?))?;
@@ -501,8 +491,7 @@ fn reference_rejections_map_to_stable_rust_error_categories() -> Result<(), Box<
                 IdentifierPrefix::derive(&without_field(&serder, "v")?, PrefixDerivation::Blake3_256)
             }
             "unsupported_derivation_code" => {
-                // A digest code the reference rejects only after deriving cannot be requested at
-                // all: `PrefixDerivation` names exactly the three supported derivations.
+                // Unrepresentable: `PrefixDerivation` names only the three supported derivations.
                 assert_eq!(case.rust_error_category, "UnsupportedCode");
                 assert!(case.reference_error_message.contains("Unsupported code = H"));
                 continue;
@@ -630,8 +619,7 @@ fn reference_quirks_are_pinned_and_safely_diverged() -> Result<(), Box<dyn Error
     prefix.verify(&completed, PrefixVerification::Strict)?;
     assert_eq!(completed, before, "Rust verification must not disturb the event");
 
-    // The same fixture also shows the reference accepting an event whose identifier field is the
-    // literal `icp` rather than the prefix; Rust's default policy rejects that.
+    // The reference also accepts an identifier field of literal `icp`; Rust's default rejects it.
     let mislabeled = Sad::from_json_bytes(mutation.event_before_json.as_bytes())?;
     assert!(matches!(
         prefix.verify(&mislabeled, PrefixVerification::Strict),
@@ -644,8 +632,7 @@ fn reference_quirks_are_pinned_and_safely_diverged() -> Result<(), Box<dyn Error
     assert_eq!(constructor.reference_error_category, "ReferenceError");
     assert!(constructor.reference_error_message.contains("Super constructor"));
     assert_eq!(constructor.rust_error_category, "UnreachableInRust");
-    // Rust reaches the same goal without a constructor overload: parse the claimed prefix and
-    // verify against it.
+    // Rust parses the claimed prefix and verifies against it.
     let claimed = completed.get_text("i").ok_or("completed event lacks its identifier")?;
     IdentifierPrefix::from_qb64(claimed)?.verify(&completed, PrefixVerification::Strict)?;
     Ok(())

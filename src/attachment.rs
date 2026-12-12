@@ -1,22 +1,10 @@
 //! CESR attachments.
 //!
-//! A KERI message travels as its serialized event followed by a CESR attachment stream: counted
-//! groups of signatures, and seals binding those signatures to the establishment event that
-//! authorises them. This module composes that stream and keeps the boundary between the two
-//! halves, so a caller can hand the event to a verifier and the attachments to a parser
-//! separately.
+//! Composes the counted signature and seal groups that follow a serialized event, keeping the
+//! event/attachment boundary. Ports signify-ts `messagize` and its seal-source serializers.
 //!
-//! It ports `messagize` from `src/keri/core/eventing.ts` together with the two seal-source
-//! serializers in `src/keri/core/utils.ts`.
-//!
-//! # References
-//!
-//! Controller signature groups, both seal kinds, seal-source couples/triples, and pipelined
-//! framing are verified against the pinned `signify-ts` reference. Witness indexed-signature
-//! groups and non-transferable receipt couples are verified against the pinned `keripy`
-//! reference: the witness group is introduced by the `-B` (`WitnessIdxSigs`) counter, the receipt
-//! group by `-C` (`NonTransReceiptCouples`) followed by verification-key/signature couples, and a
-//! transferable key in either is refused.
+//! Controller groups, seals, seal sources and pipelining match signify-ts; witness (`-B`) and
+//! receipt-couple (`-C`) groups match keripy, and a transferable key in either is refused.
 
 use keri_cesr::CesrError;
 use keri_cesr::counter::{Counter, CounterCode};
@@ -24,21 +12,20 @@ use keri_cesr::crypto::CryptoError;
 use keri_cesr::crypto::signature::{IndexedSignature, UnindexedSignature};
 use keri_cesr::crypto::verifier::VerificationKey;
 use keri_cesr::sequence::SequenceNumber;
+use keri_cesr::texter::ByteText;
 
 use crate::event::timestamp::Timestamp;
 use crate::prefix::{IdentifierPrefix, PrefixError};
 use crate::said::{Said, SaidError};
 use crate::serialization::SerializedEvent;
-use crate::stream::{FirstSeenReplayCouple, ReceiptQuadruple};
+use crate::stream::{EssrPayload, FirstSeenReplayCouple, ReceiptQuadruple};
 
 use core::fmt;
 use std::error::Error;
 
 /// Whether an attachment stream is preceded by a total-size counter.
 ///
-/// Pipelining lets a parser skip an entire attachment stream without interpreting it, which is
-/// what makes streamed processing possible; it requires the stream to be a whole number of
-/// quadlets.
+/// Pipelining lets a parser skip the stream unread; it requires whole quadlets.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum AttachmentFraming {
     /// Write the attachment groups directly, with no enclosing count.
@@ -51,9 +38,7 @@ pub enum AttachmentFraming {
 /// A seal binding attached signatures to the establishment event that authorises them.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SignatureSeal {
-    /// Names the exact establishment event by identifier, sequence number, and digest.
-    ///
-    /// Encoded as a transferable indexed-signature group.
+    /// Names the exact establishment event. Encoded as a `-F` group.
     Event {
         /// Identifier whose establishment event authorises the signatures.
         identifier: IdentifierPrefix,
@@ -62,9 +47,7 @@ pub enum SignatureSeal {
         /// Digest of that event.
         said: Said,
     },
-    /// Defers to whatever the signer's latest establishment event is.
-    ///
-    /// Encoded as a transferable last-indexed-signature group.
+    /// Defers to the signer's latest establishment event. Encoded as a `-H` group.
     Last {
         /// Identifier whose latest establishment event authorises the signatures.
         identifier: IdentifierPrefix,
@@ -102,12 +85,10 @@ impl SignatureSeal {
     }
 }
 
-/// A witness or watcher receipt: a non-transferable verification key coupled with its unindexed
-/// signature over the event.
+/// A witness or watcher receipt: a non-transferable key and its unindexed signature, in a `-C`
+/// group.
 ///
-/// Encoded inside a `NonTransReceiptCouples` (`-C`) group as the key's qualified form followed by
-/// the signature's. Construction refuses a transferable key: a receipt is a standalone
-/// attestation, so its key must be self-certifying with no rotation history to consult.
+/// A transferable key is refused: a receipt is standalone, with no rotation history to consult.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReceiptCouple {
     verifier: VerificationKey,
@@ -119,9 +100,8 @@ impl ReceiptCouple {
     ///
     /// # Errors
     ///
-    /// Returns [`AttachmentError::TransferableReceiptKey`] when the key's derivation code is
-    /// transferable, and [`AttachmentError::Crypto`] when the signature and key algorithms do not
-    /// match.
+    /// [`AttachmentError::TransferableReceiptKey`] for a transferable key;
+    /// [`AttachmentError::Crypto`] if signature and key algorithms differ.
     pub fn new(verifier: VerificationKey, signature: UnindexedSignature) -> Result<Self, AttachmentError> {
         if verifier.is_transferable() {
             return Err(AttachmentError::TransferableReceiptKey);
@@ -144,7 +124,7 @@ impl ReceiptCouple {
         &self.signature
     }
 
-    /// Encodes the couple: the qualified key followed by the qualified signature.
+    /// Encodes the key, then the signature.
     fn encode_into(&self, bytes: &mut Vec<u8>) -> Result<(), AttachmentError> {
         bytes.extend_from_slice(&self.verifier.qb64_bytes().map_err(AttachmentError::crypto)?);
         bytes.extend_from_slice(&self.signature.qb64_bytes().map_err(AttachmentError::crypto)?);
@@ -152,10 +132,8 @@ impl ReceiptCouple {
     }
 }
 
-/// A reference to the event that authorised something, without naming its identifier.
-///
-/// Used where the identifier is already unambiguous from context, as it is for a credential's
-/// issuance event.
+/// A reference to an authorising event whose identifier is implied by context, e.g. a
+/// credential's issuance event.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SealSourceCouple {
     sequence_number: SequenceNumber,
@@ -183,14 +161,12 @@ impl SealSourceCouple {
 
     /// Encodes this couple as a complete attachment stream.
     ///
-    /// The reference's `serializeIssExnAttachment` is this with
-    /// [`AttachmentFraming::Pipelined`]; its `serializeACDCAttachment` uses a triple with
-    /// [`AttachmentFraming::Plain`].
+    /// signify-ts `serializeIssExnAttachment` is this, pipelined.
     ///
     /// # Errors
     ///
-    /// Returns [`AttachmentError::NonIntegralQuadlets`] if a pipelined stream is not a whole
-    /// number of quadlets, and layered failures for material that cannot be encoded.
+    /// [`AttachmentError::NonIntegralQuadlets`] if pipelined output is not whole quadlets; layered
+    /// encoding failures.
     pub fn attachment(&self, framing: AttachmentFraming) -> Result<Vec<u8>, AttachmentError> {
         let mut bytes = counter_bytes(CounterCode::SEAL_SOURCE_COUPLES, 1)?;
         bytes.extend_from_slice(&self.sequence_number.qb64_bytes().map_err(AttachmentError::cesr)?);
@@ -199,7 +175,7 @@ impl SealSourceCouple {
     }
 }
 
-/// A reference to the event that authorised something, naming its identifier as well.
+/// A reference to an authorising event, including its identifier.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SealSourceTriple {
     identifier: IdentifierPrefix,
@@ -238,10 +214,12 @@ impl SealSourceTriple {
 
     /// Encodes this triple as a complete attachment stream.
     ///
+    /// signify-ts `serializeACDCAttachment` is this, plain.
+    ///
     /// # Errors
     ///
-    /// Returns [`AttachmentError::NonIntegralQuadlets`] if a pipelined stream is not a whole
-    /// number of quadlets, and layered failures for material that cannot be encoded.
+    /// [`AttachmentError::NonIntegralQuadlets`] if pipelined output is not whole quadlets; layered
+    /// encoding failures.
     pub fn attachment(&self, framing: AttachmentFraming) -> Result<Vec<u8>, AttachmentError> {
         let mut bytes = counter_bytes(CounterCode::SEAL_SOURCE_TRIPLES, 1)?;
         bytes.extend_from_slice(self.identifier.qb64().map_err(AttachmentError::prefix)?.as_bytes());
@@ -251,10 +229,7 @@ impl SealSourceTriple {
     }
 }
 
-/// A serialized event together with its CESR attachments.
-///
-/// The boundary between the two is retained, so a caller can verify the event and parse the
-/// attachments independently.
+/// A serialized event and its CESR attachments, kept separable.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SignedMessage {
     bytes: Vec<u8>,
@@ -346,51 +321,44 @@ impl<'a> SignedMessageBuilder<'a> {
 
     /// Attaches the controller's indexed signatures.
     ///
-    /// At least one signature of some kind — controller, witness, or receipt — is required: an
-    /// unsigned message asserts nothing.
+    /// At least one controller, witness or receipt signature is required.
     #[must_use]
     pub fn controller_signatures(mut self, signatures: Vec<IndexedSignature>) -> Self {
         self.controller_signatures = signatures;
         self
     }
 
-    /// Attaches witness indexed signatures, written as a `WitnessIdxSigs` (`-B`) group.
+    /// Attaches witness indexed signatures (`-B`), indexed by witness-list position.
     ///
-    /// A witness signature's index names its position in the event's witness list. A signature
-    /// carrying a transferable verifier is refused at [`build`](Self::build): a witness is
-    /// identified by a self-certifying, non-transferable key.
+    /// A transferable verifier is refused at [`build`](Self::build).
     #[must_use]
     pub fn witness_signatures(mut self, signatures: Vec<IndexedSignature>) -> Self {
         self.witness_signatures = signatures;
         self
     }
 
-    /// Attaches non-transferable receipt couples, written as a `NonTransReceiptCouples` (`-C`)
-    /// group.
+    /// Attaches non-transferable receipt couples (`-C`).
     #[must_use]
     pub fn receipt_couples(mut self, couples: Vec<ReceiptCouple>) -> Self {
         self.receipt_couples = couples;
         self
     }
 
-    /// Names the event that authorised this one, a delegated event's delegating event, written as
-    /// a `SealSourceCouples` (`-G`) group.
+    /// Names a delegated event's delegating event (`-G`).
     #[must_use]
     pub const fn source(mut self, source: SealSourceCouple) -> Self {
         self.source = Some(source);
         self
     }
 
-    /// Attaches transferable receipt quadruples, validators' signatures of the event, written as a
-    /// `TransReceiptQuadruples` (`-D`) group.
+    /// Attaches validators' transferable receipt quadruples (`-D`).
     #[must_use]
     pub fn receipt_quadruples(mut self, quadruples: Vec<ReceiptQuadruple>) -> Self {
         self.receipt_quadruples = quadruples;
         self
     }
 
-    /// Says when the replaying party first saw the event, written as a `FirstSeenReplayCouples`
-    /// (`-E`) group, as a log replay carries.
+    /// Says when the replaying party first saw the event (`-E`).
     #[must_use]
     pub fn first_seen(mut self, first_seen: FirstSeenReplayCouple) -> Self {
         self.first_seen = Some(first_seen);
@@ -413,18 +381,17 @@ impl<'a> SignedMessageBuilder<'a> {
 
     /// Composes the message.
     ///
-    /// Groups are written in the reference order, keripy's `cloneEvtMsg`: the controller group
-    /// (preceded by its seal, if any), witness signatures, the source couple, receipt quadruples,
-    /// receipt couples, then the first-seen couple.
+    /// Groups follow keripy's `cloneEvtMsg` order: seal and controller group, witness signatures,
+    /// source couple, receipt quadruples, receipt couples, first-seen couple.
     ///
     /// # Errors
     ///
-    /// Returns [`AttachmentError::MissingSignatures`] when no signature of any kind was attached,
-    /// [`AttachmentError::SealWithoutControllerSignatures`] when a seal has no controller group to
-    /// bind, [`AttachmentError::TransferableWitnessKey`] when a witness signature carries a
-    /// transferable verifier, [`AttachmentError::TooManySignatures`] when a count exceeds what a
-    /// counter can express, [`AttachmentError::NonIntegralQuadlets`] when a pipelined stream is
-    /// not a whole number of quadlets, and layered failures for material that cannot be encoded.
+    /// [`AttachmentError::MissingSignatures`] if no signature was attached;
+    /// [`AttachmentError::SealWithoutControllerSignatures`] if a seal has nothing to bind;
+    /// [`AttachmentError::TransferableWitnessKey`] for a transferable witness verifier;
+    /// [`AttachmentError::TooManySignatures`] if a count overflows its counter;
+    /// [`AttachmentError::NonIntegralQuadlets`] if pipelined output is not whole quadlets; layered
+    /// encoding failures.
     pub fn build(self) -> Result<SignedMessage, AttachmentError> {
         if self.controller_signatures.is_empty()
             && self.witness_signatures.is_empty()
@@ -432,7 +399,6 @@ impl<'a> SignedMessageBuilder<'a> {
         {
             return Err(AttachmentError::MissingSignatures);
         }
-        // A seal needs controller signatures to bind it to.
         if self.seal.is_some() && self.controller_signatures.is_empty() {
             return Err(AttachmentError::SealWithoutControllerSignatures);
         }
@@ -523,8 +489,7 @@ impl<'a> SignedMessageBuilder<'a> {
 /// The CESR code of an ISO-8601 datetime primitive, keripy's `Dater`.
 const DATETIME_CODE: &str = "1AAG";
 
-/// Encodes a timestamp as keripy's `Dater` does: its text, with the characters Base64 cannot
-/// carry swapped for ones it can, after the datetime code.
+/// Encodes a timestamp as keripy's `Dater`: `:`, `.`, `+` become `c`, `d`, `p`.
 fn datetime_qb64(timestamp: &Timestamp) -> Result<String, AttachmentError> {
     let text: String = timestamp
         .as_str()
@@ -549,6 +514,23 @@ fn datetime_qb64(timestamp: &Timestamp) -> Result<String, AttachmentError> {
 /// Converts a group's element count into counter range.
 fn checked_count(count: usize) -> Result<u32, AttachmentError> {
     u32::try_from(count).map_err(|_| AttachmentError::TooManySignatures { count })
+}
+
+/// Encodes ESSR payloads as one `-Z` group.
+///
+/// # Errors
+///
+/// [`AttachmentError::TooManySignatures`] for too many payloads, [`AttachmentError::Cesr`] for a
+/// payload too large for byte text.
+pub fn essr_payload_group(payloads: &[EssrPayload]) -> Result<Vec<u8>, AttachmentError> {
+    let count =
+        u32::try_from(payloads.len()).map_err(|_| AttachmentError::TooManySignatures { count: payloads.len() })?;
+    let mut bytes = counter_bytes(CounterCode::ESSR_PAYLOADS, count)?;
+    for payload in payloads {
+        let text = ByteText::new(payload.raw()).and_then(|text| text.qb64_bytes());
+        bytes.extend_from_slice(&text.map_err(AttachmentError::cesr)?);
+    }
+    Ok(bytes)
 }
 
 /// Encodes one counter as qualified Base64 bytes.
@@ -598,8 +580,6 @@ pub enum AttachmentError {
         length: usize,
     },
     /// A seal was set with no controller signatures to bind it to.
-    ///
-    /// Dropping the seal would lose the authorization binding, so it is refused.
     SealWithoutControllerSignatures,
     /// A witness signature carries a transferable verifier.
     TransferableWitnessKey {
@@ -703,7 +683,7 @@ mod tests {
     use super::*;
     use std::error::Error;
 
-    /// The inception event and signature from the pinned `test/core/eventing.test.ts`.
+    /// From signify-ts `test/core/eventing.test.ts`.
     const EVENT: &str = concat!(
         r#"{"v":"KERI10JSON000125_","t":"icp","d":"EIflL4H4134zYoRM6ls6Q086RLC_BhfNFh5uk-WxvhsL","#,
         r#""i":"EIflL4H4134zYoRM6ls6Q086RLC_BhfNFh5uk-WxvhsL","s":"0","kt":1,"#,
@@ -751,8 +731,7 @@ mod tests {
         Ok(())
     }
 
-    /// A replay carries every group keripy's `cloneEvtMsg` writes, in its order, inside one
-    /// pipelined group; the first-seen time is written as keripy's `Dater` writes it.
+    /// Every `cloneEvtMsg` group, in keripy's order, pipelined.
     #[test]
     fn a_replayed_event_carries_every_group_in_keripys_order() -> Result<(), Box<dyn Error>> {
         let event = event()?;
@@ -782,7 +761,7 @@ mod tests {
             .collect::<Result<_, _>>()?;
         assert!(order.windows(2).all(|pair| pair.first() < pair.last()), "{attachments}");
         assert!(attachments.starts_with("-V"));
-        // keripy's `Dater(dts="2021-01-01T00:00:00.000000+00:00").qb64`, as a log replay carries it.
+        // keripy's `Dater(dts="2021-01-01T00:00:00.000000+00:00").qb64`.
         assert!(attachments.ends_with("0AAAAAAAAAAAAAAAAAAAAAAB1AAG2021-01-01T00c00c00d000000p00c00"));
 
         let parsed = crate::stream::Message::from_bytes(message.as_bytes())?;
@@ -866,7 +845,6 @@ mod tests {
 
     #[test]
     fn a_seal_commits_to_the_sequence_number_it_was_given() -> Result<(), Box<dyn Error>> {
-        // A typed sequence number cannot be misread.
         let event = event()?;
         let encode = |value: u128| -> Result<String, Box<dyn Error>> {
             let message = SignedMessageBuilder::new(&event)
@@ -900,7 +878,7 @@ mod tests {
         let plain_attachments = plain.attachments();
         let pipelined_attachments = core::str::from_utf8(pipelined.attachments())?;
         assert!(pipelined_attachments.starts_with("-VAX"));
-        // The count covers exactly the plain stream that follows it.
+        // The count covers exactly the plain stream.
         assert!(pipelined_attachments.ends_with(core::str::from_utf8(plain_attachments)?));
         assert!(plain_attachments.len().is_multiple_of(4));
         assert_eq!(pipelined.attachments().len(), plain_attachments.len() + 4);
@@ -923,8 +901,7 @@ mod tests {
         let encoded = triple.attachment(AttachmentFraming::Plain)?;
         assert!(core::str::from_utf8(&encoded)?.starts_with(&format!("-IAB{IDENTIFIER}")));
 
-        // A triple names the identifier a couple leaves to context, so it is exactly one
-        // qualified prefix longer.
+        // A triple is one qualified prefix longer.
         assert_eq!(
             triple.attachment(AttachmentFraming::Plain)?.len(),
             couple.attachment(AttachmentFraming::Plain)?.len() + IDENTIFIER.len()
@@ -934,7 +911,6 @@ mod tests {
 
     #[test]
     fn every_encoded_group_is_a_whole_number_of_quadlets() -> Result<(), Box<dyn Error>> {
-        // This is what makes pipelining possible, so it is worth asserting directly.
         let couple = SealSourceCouple::new(SequenceNumber::new(7), said()?);
         let triple = SealSourceTriple::new(identifier()?, SequenceNumber::new(7), said()?);
         for encoded in [
@@ -1061,7 +1037,6 @@ mod tests {
 
     #[test]
     fn a_seal_needs_a_controller_group_to_bind() -> Result<(), Box<dyn Error>> {
-        // Losing an authorization binding silently is refused.
         let event = event()?;
         assert!(matches!(
             SignedMessageBuilder::new(&event)

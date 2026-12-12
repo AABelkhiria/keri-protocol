@@ -155,8 +155,7 @@ fn check(message: &Message, shape: &Shape) -> Result<(), TestCaseError> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(128))]
 
-    /// Whatever the builder composes, the parser reads back group for group, and the raw halves
-    /// it reports reassemble into the input.
+    /// The parser reads back every composed group, and its raw halves reassemble the input.
     #[test]
     fn every_composed_message_parses_back(shape in shape_strategy()) {
         let bytes = compose(&shape)?;
@@ -180,8 +179,8 @@ proptest! {
         }
     }
 
-    /// Cutting a valid message anywhere never panics: a cut inside the event or a group is a
-    /// truncation, and a cut exactly between groups leaves a shorter but valid message.
+    /// A cut inside the event or a group is a truncation; a cut between groups leaves a shorter
+    /// valid message.
     #[test]
     fn a_truncated_message_is_refused_or_shortened(shape in shape_strategy(), cut in 0_usize..=400) {
         let bytes = compose(&shape)?;
@@ -197,8 +196,8 @@ proptest! {
         }
     }
 
-    /// A stream cut anywhere is refused or is a shorter valid stream: the messages before the cut,
-    /// the last one possibly missing its trailing groups. Parsing never proves completeness.
+    /// A cut stream is refused or parses as the messages before the cut, the last possibly missing
+    /// trailing groups.
     #[test]
     fn a_truncated_stream_is_refused_or_a_prefix_of_its_messages(
         shapes in prop::collection::vec(shape_strategy(), 1..=4),
@@ -235,8 +234,7 @@ proptest! {
         let _ = Message::parse(&bytes);
     }
 
-    /// Arbitrary text after a valid event never panics either, and only a counter or a message
-    /// may follow an event.
+    /// Only a counter or a message may follow an event; nothing panics.
     #[test]
     fn arbitrary_text_after_an_event_is_refused_cleanly(
         suffix in "[A-Za-z0-9_-]{0,96}",

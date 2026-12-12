@@ -65,8 +65,7 @@ fn seal_strategy() -> impl Strategy<Value = Option<(bool, u128)>> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(160))]
 
-    /// Every message the builder accepts keeps its event and attachments separable, and the event
-    /// half still parses on its own.
+    /// Accepted messages split into an event that parses alone and its attachments.
     #[test]
     fn the_event_survives_attachment(
         signature_count in 1_usize..=8,
@@ -100,8 +99,7 @@ proptest! {
         prop_assert!(!message.attachments().is_empty());
     }
 
-    /// Attachment streams are always a whole number of quadlets, which is what lets a parser skip
-    /// them without interpreting them.
+    /// Attachment streams are always whole quadlets.
     #[test]
     fn attachments_are_quadlet_aligned(
         signature_count in 1_usize..=8,
@@ -127,8 +125,7 @@ proptest! {
         prop_assert!(plain.attachments().len().is_multiple_of(4));
     }
 
-    /// Pipelining prefixes a count covering exactly the stream that follows, and changes nothing
-    /// else.
+    /// Pipelining only prefixes a count covering exactly the following stream.
     #[test]
     fn pipelining_only_adds_a_count(signature_count in 1_usize..=8) {
         let event = fail(SerializedEvent::parse(EVENT.as_bytes()))?;
@@ -149,8 +146,7 @@ proptest! {
         prop_assert!(pipelined.attachments().starts_with(b"-V"));
     }
 
-    /// A seal is written ahead of the signatures it authorises, and every field it names is
-    /// committed to.
+    /// A seal precedes its signatures and commits to every field it names.
     #[test]
     fn seals_commit_to_every_field(
         sequence_number in 0_u128..=u128::from(u32::MAX),
@@ -186,8 +182,7 @@ proptest! {
         prop_assert_eq!(first.as_bytes() == second.as_bytes(), sequence_number == other_sequence);
     }
 
-    /// A last-establishment seal is shorter than an event seal by exactly the sequence number and
-    /// digest it leaves out.
+    /// A last-establishment seal omits exactly an event seal's sequence number and digest.
     #[test]
     fn a_last_seal_omits_the_event_it_defers_to(sequence_number in 0_u128..=u128::from(u32::MAX)) {
         let event = fail(SerializedEvent::parse(EVENT.as_bytes()))?;
@@ -240,8 +235,7 @@ proptest! {
     }
 
     /// Any mix of controller, witness, and receipt groups composes in the fixed reference order,
-    /// with each counter carrying its group's count, and the invariants that hold for controller
-    /// messages hold for the mix too.
+    /// each counter carrying its group's count.
     #[test]
     fn signature_groups_compose_in_reference_order(
         controller_count in 0_usize..=4,
@@ -264,8 +258,7 @@ proptest! {
         prop_assert!(message.attachments().len().is_multiple_of(4));
         let attachments = fail(core::str::from_utf8(message.attachments()))?;
 
-        // Each present group is introduced by its own counter carrying its count; counts are
-        // Base64, so 1 is B, 2 is C, and so on.
+        // Each group's counter carries its count in Base64 (1 is B, 2 is C, ...).
         let letter = |count: usize| ['A', 'B', 'C', 'D', 'E'].get(count).copied().unwrap_or('?');
         let controller_at = attachments.find(&format!("-AA{}", letter(controller_count)));
         let witness_at = attachments.find(&format!("-BA{}", letter(witness_count)));

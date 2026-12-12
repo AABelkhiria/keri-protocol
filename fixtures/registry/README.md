@@ -41,7 +41,7 @@ required builder input in Rust.
   a registry identifier, so Rust backers are bounded text rather than typed prefixes — refusing
   what the reference commits to would derive a different registry from the same inputs.
 - **The issuer is likewise unchecked** — the fixture records the reference accepting
-  `'not an identifier'` — but Rust types it as an `IdentifierPrefix`, this port's convention for
-  caller-side identifiers.
+  `'not an identifier'` — but Rust types it as an `IdentifierPrefix`, like every caller-side
+  identifier.
 
 Rust tests consume the checked-in fixture and require neither Node nor network access.

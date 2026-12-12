@@ -1,14 +1,11 @@
 //! Inbound KERI message streams.
 //!
-//! A message travels as its serialized event followed by its CESR attachments, and a stream is one
-//! or more messages back to back. [`attachment`](crate::attachment) composes the attachment half of
-//! an outgoing message; this module is its inverse for incoming ones. [`Message::parse`] reads one
-//! message off the front of a stream, [`Attachments::parse`] reads the counted groups behind an
-//! event into typed signatures, couples and seals, and [`parse_stream`] walks a whole stream.
+//! The inverse of [`attachment`](crate::attachment): [`Message::parse`] reads one message (event
+//! plus attachments), [`Attachments::parse`] reads the counted groups behind an event, and
+//! [`parse_stream`] reads a whole stream.
 //!
-//! This ports `msgParsator` from keripy's `src/keri/core/parsing.py` for the text domain of the
-//! KERI v1 count codes. Binary (`qb2`) attachment streams are refused with
-//! [`StreamError::BinaryStreamUnsupported`].
+//! Ports keripy's `msgParsator` for text-domain KERI v1 count codes. Binary (`qb2`) streams are
+//! refused with [`StreamError::BinaryStreamUnsupported`].
 //!
 //! # Groups
 //!
@@ -24,21 +21,19 @@
 //! | `-H` | transferable last-establishment signature groups | prefix, then a `-A` group |
 //! | `-I` | seal source triples | prefix, sequence number, SAID |
 //! | `-L` | pathed material | an attachment path and the material it addresses, sized in quadlets |
+//! | `-Z` | ESSR payloads | byte text, usually one sealed payload |
 //! | `-V` | attachment group | frames every group above, sized in quadlets |
 //!
-//! Groups a key event log never carries, SAD path signature groups (`-J`, `-K`) and ESSR payloads
-//! (`-Z`), are refused with [`StreamError::UnsupportedGroup`] rather than skipped: dropping a
-//! signature group silently would turn a signed message into an unsigned one. Pathed material
-//! (`-L`) belongs to exchange messages. As in keripy it is opaque at this layer, so a group is
-//! kept whole as a [`PathedMaterial`] and split only when its consumer asks.
+//! SAD path signature groups (`-J`, `-K`) and, as in keripy, the big ESSR group (`-0Z`) are
+//! refused with [`StreamError::UnsupportedGroup`] rather than skipped: dropping a signature group
+//! silently would turn a signed message into an unsigned one. Pathed material (`-L`) belongs to
+//! exchange messages and, as in keripy, stays opaque here: each group is kept whole as a
+//! [`PathedMaterial`].
 //!
 //! # Strictness
 //!
-//! A receipt couple whose key is transferable is rejected while parsing, as
-//! [`ReceiptCouple::new`] rejects it while composing.
-//!
-//! Nothing here verifies a signature or looks up key state. The parser establishes what a message
-//! claims; a validator decides whether to believe it.
+//! A receipt couple with a transferable key is rejected, as in [`ReceiptCouple::new`]. Nothing here
+//! verifies signatures or looks up key state.
 
 use core::fmt;
 use std::error::Error;
@@ -54,6 +49,7 @@ use keri_cesr::crypto::verifier::VerificationKey;
 use keri_cesr::matter::QualifiedMaterial;
 use keri_cesr::path::SadPath;
 use keri_cesr::sequence::SequenceNumber;
+use keri_cesr::texter::ByteText;
 
 use crate::attachment::{AttachmentError, AttachmentFraming, ReceiptCouple, SealSourceCouple, SealSourceTriple};
 use crate::event::{Timestamp, TimestampError};
@@ -61,7 +57,7 @@ use crate::prefix::{IdentifierPrefix, PrefixError};
 use crate::said::{Said, SaidError};
 use crate::serialization::{SerializationError, SerializedEvent, VersionError, VersionString};
 
-/// The bytes every JSON message opens with, since the version field must come first.
+/// Every JSON message opens with its version field.
 const VERSION_FIELD_PREFIX: &[u8] = b"{\"v\":\"";
 /// The CESR code of an ISO-8601 datetime primitive, keripy's `Dater`.
 const DATETIME_CODE: &str = "1AAG";
@@ -81,9 +77,9 @@ const LAST_ESTABLISHMENT_GROUPS: &str = CounterCode::TRANSFERABLE_LAST_INDEXED_S
 const SEAL_TRIPLES: &str = CounterCode::SEAL_SOURCE_TRIPLES.as_str();
 const PATHED_MATERIAL: &str = CounterCode::PATHED_MATERIAL_QUADLETS.as_str();
 const ATTACHMENT_GROUP: &str = CounterCode::ATTACHED_MATERIAL_QUADLETS.as_str();
+const ESSR_PAYLOADS: &str = CounterCode::ESSR_PAYLOADS.as_str();
 
-/// A transferable endorser's receipt of an event: who signed, from which establishment event, and
-/// the indexed signature itself. One element of a `-D` group.
+/// A transferable endorser's receipt of an event. One element of a `-D` group.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReceiptQuadruple {
     identifier: IdentifierPrefix,
@@ -93,8 +89,8 @@ pub struct ReceiptQuadruple {
 }
 
 impl ReceiptQuadruple {
-    /// Builds a quadruple: `identifier`'s indexed `signature`, made with the keys of its
-    /// establishment event at `sequence_number` with SAID `said`.
+    /// Builds a quadruple: `identifier`'s `signature` under its establishment event at
+    /// `sequence_number` with SAID `said`.
     #[must_use]
     pub const fn new(
         identifier: IdentifierPrefix,
@@ -149,7 +145,7 @@ impl FirstSeenReplayCouple {
         Self { ordinal, timestamp }
     }
 
-    /// Returns the first-seen ordinal, the event's position in the replaying party's log.
+    /// Returns the event's position in the replaying party's log.
     #[must_use]
     pub const fn ordinal(&self) -> SequenceNumber {
         self.ordinal
@@ -162,7 +158,7 @@ impl FirstSeenReplayCouple {
     }
 }
 
-/// A transferable signer's indexed signatures with the establishment event that authorises them.
+/// A transferable signer's indexed signatures and the establishment event that authorises them.
 /// One element of a `-F` group.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TransferableSignatureGroup {
@@ -198,8 +194,8 @@ impl TransferableSignatureGroup {
     }
 }
 
-/// A transferable signer's indexed signatures, authorised by whatever its latest establishment
-/// event is when the receiver verifies them. One element of a `-H` group.
+/// A transferable signer's indexed signatures, authorised by its latest establishment event at
+/// verification time. One element of a `-H` group.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LastEstablishmentSignatureGroup {
     identifier: IdentifierPrefix,
@@ -220,9 +216,8 @@ impl LastEstablishmentSignatureGroup {
     }
 }
 
-/// One pathed material group (`-L`): attachments addressed to a field of the message they follow.
-///
-/// An exchange message uses these to carry the attachments of each message it embeds.
+/// One pathed material group (`-L`): attachments addressed to a field of the message, such as an
+/// exchange message's embedded messages.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PathedMaterial {
     raw: String,
@@ -233,7 +228,7 @@ impl PathedMaterial {
     ///
     /// # Errors
     ///
-    /// Returns [`StreamError::Truncated`] unless the text is a whole number of quadlets and
+    /// [`StreamError::Truncated`] unless the text is whole quadlets;
     /// [`StreamError::InvalidGroupText`] for a byte outside the CESR text domain.
     pub fn from_raw(raw: &[u8]) -> Result<Self, StreamError> {
         const CONTEXT: &str = "pathed material group";
@@ -266,8 +261,8 @@ impl PathedMaterial {
     ///
     /// # Errors
     ///
-    /// Returns [`StreamError::Truncated`] when the group ends inside its path and
-    /// [`StreamError::Cesr`] when it does not open with a path.
+    /// [`StreamError::Truncated`] if the group ends inside its path; [`StreamError::Cesr`] if it
+    /// does not open with one.
     pub fn split(&self) -> Result<(SadPath, &[u8]), StreamError> {
         self.split_path()
             .map_err(|error| StreamError::from_cesr(error, "attachment path", self.raw.len()))
@@ -275,17 +270,35 @@ impl PathedMaterial {
 
     pub(crate) fn split_path(&self) -> Result<(SadPath, &[u8]), CesrError> {
         let (path, consumed) = SadPath::parse_qb64(&self.raw)?.into_parts();
-        // The path parser only ever consumes whole characters of the text it was given.
+        // The path parser consumes whole characters.
         let material = self.raw.as_bytes().get(consumed..).unwrap_or_default();
         Ok((path, material))
     }
 }
 
-/// Every attachment group behind one message, typed, in the order the stream carried them within
-/// each kind.
+/// One ESSR payload (`-Z`), usually a sealed box whose digest the exchange message names.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EssrPayload {
+    raw: Vec<u8>,
+}
+
+impl EssrPayload {
+    /// Wraps the payload bytes.
+    #[must_use]
+    pub const fn new(raw: Vec<u8>) -> Self {
+        Self { raw }
+    }
+
+    /// Returns the payload bytes.
+    #[must_use]
+    pub fn raw(&self) -> &[u8] {
+        &self.raw
+    }
+}
+
+/// Every attachment group behind one message, typed.
 ///
-/// Groups of one kind may appear more than once in a stream; their elements are concatenated in
-/// stream order, which is also what keripy does.
+/// Repeated groups of one kind are concatenated in stream order, as in keripy.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Attachments {
     raw: Vec<u8>,
@@ -300,22 +313,21 @@ pub struct Attachments {
     seal_source_couples: Vec<SealSourceCouple>,
     seal_source_triples: Vec<SealSourceTriple>,
     pathed_material: Vec<PathedMaterial>,
+    essr_payloads: Vec<EssrPayload>,
 }
 
 impl Attachments {
-    /// Parses the attachment groups at the front of `input`, stopping at the end of the input or
-    /// where the next message begins.
+    /// Parses the attachment groups at the front of `input`, up to its end or the next message.
     ///
-    /// An input that starts with a message yields empty attachments and consumes nothing. A
-    /// pipelined stream (`-V`) is read exactly to the end of its frame.
+    /// Input starting with a message yields empty attachments. A pipelined (`-V`) frame is read
+    /// exactly to its end.
     ///
     /// # Errors
     ///
-    /// Returns [`StreamError::Truncated`] when a group or its frame ends before its last element,
-    /// [`StreamError::UnsupportedGroup`] for a count code this parser does not read,
-    /// [`StreamError::UnexpectedGroup`] when a `-F` or `-H` group is not followed by a `-A` group,
-    /// [`StreamError::BinaryStreamUnsupported`] for a binary-domain counter, and the wrapped
-    /// primitive failures for malformed material inside a group.
+    /// [`StreamError::Truncated`] if a group or frame is cut short;
+    /// [`StreamError::UnsupportedGroup`] for an unread count code; [`StreamError::UnexpectedGroup`]
+    /// if `-F`/`-H` lacks its `-A` group; [`StreamError::BinaryStreamUnsupported`] for a binary
+    /// counter; wrapped primitive failures for malformed material.
     pub fn parse(input: &[u8]) -> Result<ParsedAttachments, StreamError> {
         match sniff(input) {
             Ok(_) | Err(StreamError::EmptyInput) => {}
@@ -330,8 +342,7 @@ impl Attachments {
     ///
     /// # Errors
     ///
-    /// Returns [`StreamError::TrailingMaterial`] when anything follows the groups, and otherwise
-    /// the errors of [`Self::parse`].
+    /// [`StreamError::TrailingMaterial`] if anything follows; otherwise as [`Self::parse`].
     pub fn from_bytes(input: &[u8]) -> Result<Self, StreamError> {
         let parsed = Self::parse(input)?;
         let length = input.len().saturating_sub(parsed.consumed);
@@ -367,8 +378,7 @@ impl Attachments {
         Ok((attachments, consumed))
     }
 
-    /// Parses counted groups from the front of `text` until it ends or, when not framed, until
-    /// the next message starts. Returns how many characters were consumed.
+    /// Parses groups until `text` ends or, unframed, a message starts. Returns chars consumed.
     fn parse_groups(&mut self, text: &str, framed: bool) -> Result<usize, StreamError> {
         let mut cursor = 0;
         loop {
@@ -383,8 +393,7 @@ impl Attachments {
         }
     }
 
-    /// Parses the elements of one group whose counter has already been read. Returns how many
-    /// characters the elements occupy.
+    /// Parses one group's elements after its counter. Returns chars consumed.
     fn parse_group(&mut self, counter: Counter, text: &str) -> Result<usize, StreamError> {
         let mut cursor = Cursor::new(text);
         let count = counter.count();
@@ -465,6 +474,13 @@ impl Attachments {
                 self.pathed_material.push(PathedMaterial {
                     raw: cursor.raw_quadlets(count, "pathed material group")?,
                 });
+            }
+            ESSR_PAYLOADS => {
+                for _ in 0..count {
+                    self.essr_payloads.push(EssrPayload {
+                        raw: cursor.byte_text()?.raw().to_vec(),
+                    });
+                }
             }
             code => {
                 return Err(StreamError::UnsupportedGroup {
@@ -548,12 +564,15 @@ impl Attachments {
     }
 
     /// Returns the pathed material groups (`-L`), in stream order.
-    ///
-    /// Changed incompatibly in 0.2.1: it returned each group's raw bytes as `&[Vec<u8>]` before.
-    /// [`PathedMaterial::raw`] gives those bytes.
     #[must_use]
     pub fn pathed_material(&self) -> &[PathedMaterial] {
         &self.pathed_material
+    }
+
+    /// Returns the ESSR payloads (`-Z`), in stream order.
+    #[must_use]
+    pub fn essr_payloads(&self) -> &[EssrPayload] {
+        &self.essr_payloads
     }
 }
 
@@ -592,21 +611,19 @@ pub struct Message {
 }
 
 impl Message {
-    /// Parses the message at the front of `input`: the event its version string sizes, then every
-    /// attachment group up to the end of the input or the next message.
+    /// Parses the message at the front of `input`: the event its version string sizes, then its
+    /// attachment groups.
     ///
-    /// An input cut between two attachment groups parses as a message with fewer groups.
+    /// Input cut between two groups parses as a message with fewer groups.
     ///
     /// # Errors
     ///
-    /// Returns [`StreamError::EmptyInput`] for no input, [`StreamError::UnexpectedStreamStart`]
-    /// when the input starts with neither a message nor a counter,
-    /// [`StreamError::VersionFieldNotFirst`] when a message does not open with its version field,
-    /// [`StreamError::Truncated`] when the version string or the event it sizes is cut short,
-    /// [`StreamError::Serialization`] when the event itself is malformed, and the errors of
-    /// [`Attachments::parse`] for the groups behind it.
+    /// [`StreamError::EmptyInput`]; [`StreamError::UnexpectedStreamStart`] if input starts with
+    /// neither a message nor a counter; [`StreamError::VersionFieldNotFirst`];
+    /// [`StreamError::Truncated`] if the version string or event is cut short;
+    /// [`StreamError::Serialization`] for a malformed event; otherwise as [`Attachments::parse`].
     pub fn parse(input: &[u8]) -> Result<ParsedMessage, StreamError> {
-        // Sniff the raw bytes first: a binary-domain stream is not UTF-8 and deserves its own error.
+        // Sniff first: a binary stream is not UTF-8 and gets its own error.
         sniff(input)?;
         let text = utf8_text(input).map_err(StreamError::cesr)?;
         let (message, consumed) = Self::parse_text(text)?;
@@ -617,8 +634,7 @@ impl Message {
     ///
     /// # Errors
     ///
-    /// Returns [`StreamError::TrailingMaterial`] when anything follows the message's attachments,
-    /// and otherwise the errors of [`Self::parse`].
+    /// [`StreamError::TrailingMaterial`] if anything follows; otherwise as [`Self::parse`].
     pub fn from_bytes(input: &[u8]) -> Result<Self, StreamError> {
         let parsed = Self::parse(input)?;
         let length = input.len().saturating_sub(parsed.consumed);
@@ -694,14 +710,13 @@ impl ParsedMessage {
 
 /// Parses every message in `input`, in order.
 ///
-/// A stream cut between two messages, or between two attachment groups, is a valid shorter
-/// stream: a successful parse does not prove the sender's stream was complete.
+/// A stream cut between messages or groups parses as a shorter stream, so success does not prove
+/// completeness.
 ///
 /// # Errors
 ///
-/// Returns the first failure of [`Message::parse`] over the stream; an empty input is
-/// [`StreamError::EmptyInput`]. Nothing before the failing message is returned, because a stream
-/// that fails to parse should be rejected whole rather than half-processed.
+/// The first failure of [`Message::parse`]; [`StreamError::EmptyInput`] for empty input. A failing
+/// stream is rejected whole.
 pub fn parse_stream(input: &[u8]) -> Result<Vec<Message>, StreamError> {
     sniff(input)?;
     let text = utf8_text(input).map_err(StreamError::cesr)?;
@@ -739,7 +754,7 @@ fn sniff(input: &[u8]) -> Result<StreamStart, StreamError> {
     }
 }
 
-/// Reads the size a message's version string declares, which is where its attachments begin.
+/// Reads the size a message's version string declares.
 fn message_size(input: &[u8]) -> Result<usize, StreamError> {
     let header_length = VERSION_FIELD_PREFIX.len() + VersionString::FULL_SIZE;
     let Some(header) = input.get(..header_length) else {
@@ -780,8 +795,7 @@ fn message_size(input: &[u8]) -> Result<usize, StreamError> {
 fn parse_counter(text: &str) -> Result<(Counter, usize), StreamError> {
     match Counter::parse_qb64(text) {
         Ok(parsed) => Ok((parsed.counter(), parsed.consumed())),
-        // A code the CESR table does not know is an unsupported group only if it is a count code
-        // at all; anything else in a counter's place is malformed material.
+        // An unknown code is an unsupported group only if it is a count code.
         Err(CesrError::UnsupportedCode { code }) if code.starts_with('-') => Err(StreamError::UnsupportedGroup {
             code: bounded_code(&code),
         }),
@@ -789,7 +803,7 @@ fn parse_counter(text: &str) -> Result<(Counter, usize), StreamError> {
     }
 }
 
-/// Returns `text` from `start`, which the callers only ever compute from consumed lengths.
+/// Returns `text` from `start`.
 fn tail<'a>(text: &'a str, start: usize, context: &'static str) -> Result<&'a str, StreamError> {
     text.get(start..).ok_or(StreamError::Truncated {
         context,
@@ -797,7 +811,7 @@ fn tail<'a>(text: &'a str, start: usize, context: &'static str) -> Result<&'a st
     })
 }
 
-/// Returns whether a byte belongs to the CESR text domain, the unpadded URL-safe Base64 alphabet.
+/// Returns whether a byte is in the CESR text domain (URL-safe Base64).
 pub(crate) const fn is_cesr_text(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'
 }
@@ -878,7 +892,7 @@ impl<'a> Cursor<'a> {
         Ok(sequence_number)
     }
 
-    /// Reads one qualified primitive and returns its text, for the types that parse whole values.
+    /// Reads one qualified primitive and returns its text.
     fn primitive(&mut self, context: &'static str) -> Result<&'a str, StreamError> {
         let rest = self.rest(context)?;
         let parsed =
@@ -927,6 +941,15 @@ impl<'a> Cursor<'a> {
         Ok(timestamp)
     }
 
+    fn byte_text(&mut self) -> Result<ByteText, StreamError> {
+        let context = "ESSR payload";
+        let rest = self.rest(context)?;
+        let parsed = ByteText::parse_qb64(rest).map_err(|error| StreamError::from_cesr(error, context, rest.len()))?;
+        let (text, consumed) = parsed.into_parts();
+        self.advance(consumed);
+        Ok(text)
+    }
+
     /// Reads the `-A` group that a transferable signature group must end with.
     fn controller_signature_group(&mut self) -> Result<Vec<IndexedSignature>, StreamError> {
         let rest = self.rest("counter")?;
@@ -956,7 +979,7 @@ impl<'a> Cursor<'a> {
         if let Some(offset) = material.iter().position(|byte| !is_cesr_text(*byte)) {
             return Err(StreamError::InvalidGroupText { context, offset });
         }
-        // Every byte is ASCII, so the cut falls on a character boundary.
+        // All ASCII, so the cut is on a char boundary.
         let material = rest.get(..length).unwrap_or_default();
         self.advance(length);
         Ok(material.to_owned())
@@ -1186,7 +1209,7 @@ impl Error for StreamError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::attachment::{SignatureSeal, SignedMessageBuilder};
+    use crate::attachment::{SignatureSeal, SignedMessageBuilder, essr_payload_group};
 
     const EVENT: &str = concat!(
         r#"{"v":"KERI10JSON000125_","t":"icp","d":"EIflL4H4134zYoRM6ls6Q086RLC_BhfNFh5uk-WxvhsL","#,
@@ -1373,6 +1396,25 @@ mod tests {
     }
 
     #[test]
+    fn essr_payloads_parse_back_in_order_and_the_big_group_is_refused() -> Result<(), Box<dyn Error>> {
+        let payloads = vec![EssrPayload::new(b"sealed".to_vec()), EssrPayload::new(Vec::new())];
+        let mut stream = signed(AttachmentFraming::Plain)?;
+        stream.extend_from_slice(&essr_payload_group(&payloads)?);
+        let message = Message::from_bytes(&stream)?;
+        assert_eq!(message.attachments().essr_payloads(), payloads.as_slice());
+        assert_eq!(message.attachments().controller_signatures().len(), 1);
+
+        let mut big = signed(AttachmentFraming::Plain)?;
+        big.extend_from_slice(b"-0ZAAAABBBAAA");
+        assert!(matches!(Message::parse(&big), Err(StreamError::UnsupportedGroup { code }) if code == "-0Z"));
+
+        let mut truncated = signed(AttachmentFraming::Plain)?;
+        truncated.extend_from_slice(b"-ZAC4BAA");
+        assert!(matches!(Message::parse(&truncated), Err(StreamError::Truncated { .. })));
+        Ok(())
+    }
+
+    #[test]
     fn a_pathed_group_cut_short_or_without_a_path_is_refused() -> Result<(), Box<dyn Error>> {
         // The counter promises two quadlets and the stream holds one.
         let mut short = EVENT.as_bytes().to_vec();
@@ -1385,7 +1427,7 @@ mod tests {
             })
         ));
 
-        // A whole group is kept, and only splitting it finds that it opens with no path.
+        // Kept whole; only splitting finds the missing path.
         let mut pathless = EVENT.as_bytes().to_vec();
         pathless.extend_from_slice(b"-LAB-AAA");
         let message = Message::from_bytes(&pathless)?;
@@ -1419,7 +1461,7 @@ mod tests {
 
     #[test]
     fn a_pathed_group_outside_the_text_domain_is_refused() {
-        // A root path, then a JSON body or a multi-byte character where attachments belong.
+        // A root path, then JSON or a multi-byte character.
         for body in ["6AABAAA-{}{}", "6AABAAA-\u{e9}ab"] {
             let stream = format!("{EVENT}-LAD{body}");
             assert!(matches!(

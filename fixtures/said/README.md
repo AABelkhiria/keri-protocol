@@ -42,18 +42,16 @@ unsupported digest code.
 - **Default verification ignores the identifier field.** Derivation replaces that field with a
   placeholder before hashing, so its actual content is never checked unless the caller passes
   `prefixed=true`. The fixture records that `verify(sad)` returns `true` for a message whose `d` is
-  empty *and* for one holding an entirely unrelated SAID. A caller who writes `verify(sad)` has not
-  verified what the message claims about itself. Rust's default policy,
-  `SaidVerification::strict`, requires the field to match; the reference behavior remains available
-  only under the explicitly named `SaidVerification::digest_only`.
+  empty *and* for one holding an entirely unrelated SAID. Rust's default,
+  `SaidVerification::strict`, requires the field to match; the reference behavior is available only
+  as `SaidVerification::digest_only`.
 - **The public `derive` appends an absent label.** Rather than rejecting a SAD with no identifier
   field, it inserts one at the end of the field order and sizes the version string around it,
   silently changing the bytes being committed to. Only `saidify` checks first. Rust always requires
   the field to exist.
 - **The constructor calls `super()` twice.** When the identifier field is already populated and no
   code is passed, `new Saider({}, sad)` throws
-  `ReferenceError: Super constructor may only be called once`, so the natural "parse a received
-  message and check its SAID" path is unusable. Callers must construct from qb64 and call
-  `verify()` instead. Rust exposes no constructor overload with this hazard.
+  `ReferenceError: Super constructor may only be called once`, so a received message's SAID can
+  only be checked by constructing from qb64 and calling `verify()`. Rust has no such constructor.
 
 Rust tests consume the checked-in fixture and require neither Node nor network access.

@@ -376,9 +376,9 @@ dependencies = [
 
 [[package]]
 name = "keri-cesr"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c208bf16cf73a702ce07e5e2f94823642031846bf4dfc3be90ea7cb15ecbe3bb"
+checksum = "b08a71a628333900cd39ac3381a7cddce9026de6c6dbf16cf50d85c0589cf7a2"
 dependencies = [
  "argon2id-p1",
  "base64",
@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "keri-protocol"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "keri-cesr",
  "serde_json",
@@ -621,9 +621,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.151"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c841b55ecdae098c80dcae9cf767f6f8a0c2cdb3416bbef72181df4d0fe73f14"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

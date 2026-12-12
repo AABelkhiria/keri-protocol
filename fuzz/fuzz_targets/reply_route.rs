@@ -7,8 +7,8 @@ use keri_protocol::serialization::SerializedEvent;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    // Replies arrive from any actor. Whatever the reader accepts must have a verifying SAID, and a
-    // route it reads must rebuild into a reply that reads back to the same route.
+    // An accepted reply has a verifying SAID, and its route rebuilds into a reply with the same
+    // route.
     if let Ok(event) = SerializedEvent::parse(data) {
         if let Ok(reply) = ReplyMessage::from_serialized(event) {
             if let Ok(route) = ReplyRoute::from_reply(&reply) {

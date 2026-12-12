@@ -26,14 +26,14 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
 
-    // The first byte splits the input into a label and the material that follows it, so one corpus
-    // entry drives the label validator, the attachment validator, and the payload parser at once.
+    // The first byte splits the input into a label and material, so one entry drives the label
+    // validator, attachment validator and payload parser.
     let split = data.first().map_or(0, |byte| usize::from(*byte) % 16);
     let (head, tail) = data.split_at(split.min(data.len()));
     let label = String::from_utf8_lossy(head).into_owned();
     let route = String::from_utf8_lossy(tail).into_owned();
 
-    // A payload block from arbitrary bytes, when they happen to parse as an object.
+    // A payload block, when the bytes parse as an object.
     let payload = Sad::from_json_bytes(tail).unwrap_or_default();
     let carries_identifier = payload.contains("i");
 
@@ -96,8 +96,8 @@ fuzz_target!(|data: &[u8]| {
                 "an exchange's identifier did not verify against itself",
             );
 
-            // The transposed stream stays quadlet-aligned so a parser can skip it, and a nonempty
-            // embeds block always commits to itself.
+            // The transposed stream stays quadlet-aligned and a nonempty embeds block commits to
+            // itself.
             assert!(message.attachments().len().is_multiple_of(4));
             let embeds = message.sad().get("e").and_then(SadValue::as_map);
             match embeds {

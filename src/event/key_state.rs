@@ -1,19 +1,12 @@
 //! Key state records.
 //!
-//! A key state record is one actor's summary of an identifier's log at its latest event: the
-//! sequence number and SAID of that event, the current signing keys and threshold, the next-key
-//! commitment, the witness set and threshold, the latest establishment event, and the delegator.
-//! It travels as the `a` block of a `/ksn/{source}` reply, which is how witnesses and watchers
-//! answer a `ksn` query, and it is what KERIA returns from its key-state endpoints.
+//! One actor's summary of an identifier's log at its latest event. It travels as the `a` block of
+//! a `/ksn/{source}` reply and is what KERIA's key-state endpoints return.
 //!
-//! This ports keripy's `KeyStateRecord` (`src/keri/db/basing.py`), the `state` function that
-//! builds and validates one (`src/keri/core/eventing.py`), and `diffState`
-//! (`src/keri/app/watching.py`), which compares a reported record against the local one.
-//!
-//! [`KeyStateBuilder`] applies every check keripy's `state` applies, and [`KeyStateRecord::from_sad`]
-//! applies the same checks to a record read from the wire, so a record of this type is always one
-//! keripy would have been willing to build. [`compare`] is the comparison a validator makes before
-//! it trusts or refuses what a witness or watcher reports.
+//! Ports keripy's `KeyStateRecord` (`src/keri/db/basing.py`), `state`
+//! (`src/keri/core/eventing.py`) and `diffState` (`src/keri/app/watching.py`).
+//! [`KeyStateBuilder`] and [`KeyStateRecord::from_sad`] both apply `state`'s checks, so every
+//! record is one keripy would build; [`compare`] is `diffState`.
 
 use keri_cesr::crypto::digest::Digest;
 use keri_cesr::crypto::verifier::VerificationKey;
@@ -103,7 +96,7 @@ impl LatestEstablishment {
         &self.added
     }
 
-    /// Applies keripy's checks: no duplicates in either list, and nothing both removed and added.
+    /// keripy's checks: no duplicates in either list, and nothing both removed and added.
     fn check(&self) -> Result<(), EventError> {
         let removed = check_distinct(&self.removed, "br")?;
         let added = check_distinct(&self.added, "ba")?;
@@ -161,17 +154,14 @@ pub struct KeyStateRecord {
 }
 
 impl KeyStateRecord {
-    /// Reads a record from its field map, as it appears in a `/ksn` reply or a KERIA response.
-    ///
-    /// The map must carry exactly the seventeen fields in protocol order, and the values must pass
-    /// the checks [`KeyStateBuilder::build`] applies.
+    /// Reads a record from its field map, applying [`KeyStateBuilder::build`]'s checks.
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::UnexpectedFieldLayout`] when the fields are not exactly the record's,
-    /// [`EventError::UnexpectedFieldShape`] when a field holds the wrong shape or `vn` is not
-    /// `[1, 0]`, the validation errors of [`KeyStateBuilder::build`], and layered prefix, SAID,
-    /// key, digest, threshold, timestamp or CESR failures for malformed values.
+    /// [`EventError::UnexpectedFieldLayout`] unless exactly [`FIELD_LABELS`] in order;
+    /// [`EventError::UnexpectedFieldShape`] for a wrongly shaped field or `vn` other than `[1, 0]`;
+    /// the errors of [`KeyStateBuilder::build`]; prefix, SAID, key, digest, threshold, timestamp
+    /// or CESR failures for malformed values.
     pub fn from_sad(record: &Sad) -> Result<Self, EventError> {
         check_layout(
             record,
@@ -258,7 +248,7 @@ impl KeyStateRecord {
     ///
     /// # Errors
     ///
-    /// Returns layered prefix, SAID, key, digest or SAD failures when a value cannot be encoded.
+    /// Prefix, SAID, key, digest or SAD failures if a value cannot be encoded.
     pub fn to_sad(&self) -> Result<Sad, EventError> {
         let mut record = Sad::new();
         let mut insert = |label: &str, value: SadValue| -> Result<(), EventError> {
@@ -397,9 +387,8 @@ impl KeyStateRecord {
 
 /// Builds a [`KeyStateRecord`], keripy's `state`.
 ///
-/// The thresholds default as keripy defaults them: a simple majority of the keys, never zero, for
-/// signing; a simple majority of the digests, or zero with none, for the next keys; and for
-/// witnesses a simple majority of the set, never zero, or zero with none.
+/// Thresholds default as in keripy: a simple majority of keys (at least one), of next digests, and
+/// of witnesses (at least one), with zero for an empty next-key or witness set.
 #[derive(Clone, Debug)]
 pub struct KeyStateBuilder {
     identifier: IdentifierPrefix,
@@ -421,9 +410,7 @@ pub struct KeyStateBuilder {
 }
 
 impl KeyStateBuilder {
-    /// Starts the state of `identifier` at its latest event `said`, of kind `latest_kind` at
-    /// `sequence_number`, first seen at `timestamp`, signed by `keys`, with `establishment` as its
-    /// latest establishment event.
+    /// Starts the state of `identifier` at its latest event.
     #[must_use]
     pub const fn new(
         identifier: IdentifierPrefix,
@@ -521,14 +508,12 @@ impl KeyStateBuilder {
     ///
     /// # Errors
     ///
-    /// Returns [`EventError::InvalidLatestEventKind`] unless the latest event is `icp`, `rot`,
-    /// `ixn`, `dip` or `drt`; [`EventError::SigningThresholdIsZero`] and
-    /// [`EventError::SigningThresholdExceedsKeys`] for an unsatisfiable signing threshold;
-    /// [`EventError::NextThresholdExceedsDigests`] for an unsatisfiable next threshold;
-    /// [`EventError::DuplicateWitness`] for a repeated witness in `b`, `br` or `ba`;
-    /// [`EventError::InvalidWitnessThreshold`] for a witness threshold outside what the set allows;
-    /// and [`EventError::ConflictingWitnessLists`] when the latest establishment event both removed
-    /// and added the same witness.
+    /// [`EventError::InvalidLatestEventKind`] unless the latest event is `icp`, `rot`, `ixn`, `dip`
+    /// or `drt`; [`EventError::SigningThresholdIsZero`] /
+    /// [`EventError::SigningThresholdExceedsKeys`] / [`EventError::NextThresholdExceedsDigests`]
+    /// for unsatisfiable thresholds; [`EventError::DuplicateWitness`] for a repeat in `b`, `br` or
+    /// `ba`; [`EventError::InvalidWitnessThreshold`]; [`EventError::ConflictingWitnessLists`] if a
+    /// witness is both removed and added.
     pub fn build(self) -> Result<KeyStateRecord, EventError> {
         if !matches!(
             self.latest_kind,
@@ -584,8 +569,7 @@ impl KeyStateBuilder {
     }
 }
 
-/// keripy's witness-threshold default for a key state: a simple majority, never zero, or zero with
-/// no witnesses.
+/// keripy's default: a simple majority of witnesses, or zero with none.
 fn default_witness_threshold(witnesses: usize) -> Result<u32, EventError> {
     let count = u32::try_from(witnesses).map_err(|_| EventError::ValueOutOfRange {
         context: "witness count",
@@ -636,13 +620,12 @@ impl StateDifference {
 
 /// Compares a `reported` key state against the `local` one, keripy's `diffState`.
 ///
-/// Only the latest sequence number and SAID are compared, as keripy compares them: at the same
-/// sequence number a different SAID is duplicity; otherwise the higher sequence number is ahead.
+/// Only the latest sequence number and SAID are compared: a different SAID at the same sequence
+/// number is duplicity; otherwise the higher sequence number is ahead.
 ///
 /// # Errors
 ///
-/// Returns [`EventError::IdentifierMismatch`] when the two records belong to different
-/// identifiers, which keripy refuses with a `ValueError`.
+/// [`EventError::IdentifierMismatch`] if the records belong to different identifiers.
 pub fn compare(local: &KeyStateRecord, reported: &KeyStateRecord) -> Result<StateDifference, EventError> {
     if local.identifier != reported.identifier {
         return Err(EventError::IdentifierMismatch);
@@ -704,16 +687,13 @@ fn prefix_list(map: &Sad, label: &'static str) -> Result<Vec<IdentifierPrefix>, 
         .collect()
 }
 
-/// Reads a threshold written as hexadecimal text or as weight arrays.
-///
-/// A JSON number is refused as the wrong shape.
+/// Reads a threshold as hex text or weight arrays; a JSON number is the wrong shape.
 fn threshold_field(map: &Sad, label: &'static str) -> Result<SigningThreshold, EventError> {
     let value = map.get(label).ok_or(EventError::UnexpectedFieldShape { label })?;
     threshold_value(value, label, false)
 }
 
-/// Reads a threshold value: hexadecimal text, weight arrays, and, when `allow_integer` is set, a
-/// JSON number, which key events may carry and key state records may not.
+/// Reads a threshold; `allow_integer` also accepts a JSON number (key events only, not key states).
 pub(crate) fn threshold_value(
     value: &SadValue,
     label: &'static str,

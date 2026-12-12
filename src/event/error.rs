@@ -13,14 +13,11 @@ use crate::said::SaidError;
 use crate::serialization::{Protocol, SadError, SerializationError};
 use crate::threshold::ThresholdError;
 
-/// Stable failures of the KERI message builders, readers, key-state comparison and reply
-/// acceptance.
+/// Failures of KERI message building, reading, key-state comparison and reply acceptance.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum EventError {
-    /// A rotation or interaction event needs a sequence number of at least one.
-    ///
-    /// Sequence number zero belongs to the inception event alone.
+    /// A rotation or interaction event has sequence number zero, which belongs to inception.
     SequenceNumberTooSmall,
     /// A signing threshold of zero can never be satisfied.
     SigningThresholdIsZero,
@@ -43,10 +40,7 @@ pub enum EventError {
         /// Rejected threshold value.
         value: u128,
     },
-    /// The next threshold is weighted while the current one is numeric under integer encoding.
-    ///
-    /// The next threshold takes its encoding from the current one, and a weighted threshold has
-    /// no integer form.
+    /// The next threshold is weighted but inherits integer encoding from a numeric current one.
     UnrepresentableNextThreshold,
     /// A witness list contains the same identifier twice.
     DuplicateWitness {
@@ -62,9 +56,7 @@ pub enum EventError {
     },
     /// A removed witness is not among the current witnesses.
     WitnessCutNotPresent,
-    /// The witness threshold does not fit the resulting witness set.
-    ///
-    /// A set with witnesses needs a threshold between one and its size; an empty set needs zero.
+    /// The witness threshold is not in `1..=size` (or zero for an empty set).
     InvalidWitnessThreshold {
         /// Requested threshold.
         threshold: u32,
@@ -88,10 +80,7 @@ pub enum EventError {
         /// Rejected route length in bytes.
         length: usize,
     },
-    /// An exchange payload carries the identifier label, which names the recipient.
-    ///
-    /// Such a field would replace the addressee inside the attribute block while the top-level
-    /// recipient field still names someone else.
+    /// An exchange payload carries `i`, which would override the recipient.
     PayloadOverridesRecipient {
         /// Field label the payload may not carry.
         label: &'static str,
@@ -101,18 +90,12 @@ pub enum EventError {
         /// Bounded copy of the repeated label.
         label: String,
     },
-    /// An embed label collides with one the embeds block itself writes.
-    ///
-    /// The identifier label carries the block's own SAID, and a version label makes the block look
-    /// like a versioned message to the SAID machinery.
+    /// An embed label is `d` (the block's own SAID) or `v` (would make the block look versioned).
     ReservedEmbedLabel {
         /// Label that may not be used.
         label: &'static str,
     },
-    /// An embed label is not a usable attachment-path component.
-    ///
-    /// A label must be nonempty, within the unpadded URL-safe Base64 alphabet, free of the `-`
-    /// path separator, and not purely numeric.
+    /// An embed label is not a nonempty, non-numeric URL-safe Base64 path component without `-`.
     InvalidEmbedLabel {
         /// Bounded copy of the rejected label.
         label: String,
@@ -124,10 +107,7 @@ pub enum EventError {
         /// Rejected label length in bytes.
         length: usize,
     },
-    /// A transposed attachment is not a whole number of CESR quadlets.
-    ///
-    /// The trailing bytes would fall outside the quadlet count and corrupt the stream that
-    /// follows.
+    /// A transposed attachment is not whole quadlets, which would corrupt the following stream.
     NonIntegralAttachment {
         /// Bounded copy of the embed label whose attachment is misaligned.
         label: String,
@@ -177,10 +157,8 @@ pub enum EventError {
         /// The protocol the message's version string names.
         found: Protocol,
     },
-    /// A message read from a stream does not carry exactly the fields its kind defines.
-    ///
-    /// keripy's `SerderKERI` rejects a message whose labels differ from its kind's field table in
-    /// any way, so the Rust readers do the same rather than ignore what they do not recognise.
+    /// A message read from a stream does not carry exactly its kind's fields, as keripy's
+    /// `SerderKERI` requires.
     UnexpectedFieldLayout {
         /// The labels the kind defines, in order.
         expected: &'static str,
@@ -455,8 +433,7 @@ impl fmt::Display for EventError {
 }
 
 impl EventError {
-    /// Writes the failures raised while reading messages, comparing key states and accepting
-    /// replies, kept apart from the construction failures to bound the length of `fmt`.
+    /// Writes the inbound (reading, comparison, acceptance) failures; split out to keep `fmt` short.
     fn fmt_inbound_failure(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownEmbedLabel { label } => {

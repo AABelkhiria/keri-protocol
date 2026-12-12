@@ -19,11 +19,10 @@ node tools/reference-vectors/prefix.mjs --check   # verify determinism
 
 ## Contents
 
-`cases` records eight derivations. The reference mutates the inception data it is handed, so the
-object left behind after a self-addressing derivation *is* the placeholder-bearing intermediate it
-hashed; `dummied_sad_json` and `preimage` capture it. Recording the preimage separately from the
-prefix isolates the placeholder-and-sizing step from BLAKE3, so a future mismatch points at
-serialization rather than at the digest.
+`cases` records eight derivations. The reference mutates the inception data in place, so after a
+self-addressing derivation it *is* the placeholder-bearing intermediate that was hashed;
+`dummied_sad_json` and `preimage` capture it, so a mismatch points at serialization rather than at
+BLAKE3.
 
 - `pinned_prefixer_test_self_addressing` — the inception data from the pinned unit test, whose
   prefix `ELEjyRTtmfyp4VpTBTkv_b6KONMS1V8-EW-aGJ5P_QMo` that test asserts. This event carries an
@@ -55,18 +54,15 @@ qualified material.
 ## Reference quirks recorded as safe Rust divergences
 
 - **The public `derive` and `verify` gate on the wrong field.** Both compare `sad['i']`, the
-  identifier field, against the `icp` ilk instead of `sad['t']`. Every real event therefore throws
-  `Non-incepting ilk`, and the fixture records the consequence: the only events that reach the
-  comparison are ones whose identifier field holds the literal text `icp`, which is exactly what
-  `prefixed=true` then rejects. `verify(sad, true)` can never return `true`, so the reference has
-  no working way to check that an event claims its own prefix. Rust gates self-addressing
-  derivation on the event-kind field and makes `PrefixVerification::Strict` — the check `prefixed`
-  intends — the default.
+  identifier field, against the `icp` ilk instead of `sad['t']`, so every real event throws
+  `Non-incepting ilk`. The only events that pass hold the literal text `icp` as identifier, which
+  `prefixed=true` then rejects, so `verify(sad, true)` can never return `true`. Rust gates on the
+  event-kind field and makes `PrefixVerification::Strict`, the check `prefixed` intends, the
+  default.
 - **The transferable key-code check is a no-op.** It is written
   `verfer.code in [MtrDex.Ed25519]`, which tests array *property keys* and is never true. The
-  fixture records that passing a non-transferable `B` key to the transferable `D` derivation
-  silently yields a `B` prefix whose `transferable` is `false` — a caller who asked for a rotatable
-  identifier gets one that can never rotate. Rust returns `KeyCodeMismatch`.
+  fixture records a non-transferable `B` key given to the transferable `D` derivation silently
+  yielding a `B` prefix that can never rotate. Rust returns `KeyCodeMismatch`.
 - **Non-transferable verification skips backers and anchors.** `_verify_ed25519N` checks only the
   next-key field, so the fixture records it accepting events with backers and with anchors that its
   own `_derive_ed25519N` rejects. Rust verifies by re-deriving, so derivation and verification
@@ -77,8 +73,8 @@ qualified material.
   data and clones internally.
 - **The constructor calls `super()` twice.** When no code is passed and the identifier field is
   already populated, `new Prefixer({}, ked)` throws
-  `ReferenceError: Super constructor may only be called once`, so the natural "recover the
-  derivation of a received event" path is unusable. Callers must construct from qb64 and call
-  `verify()` instead. Rust exposes no constructor overload with this hazard.
+  `ReferenceError: Super constructor may only be called once`, so a received event's derivation
+  can only be checked by constructing from qb64 and calling `verify()`. Rust has no such
+  constructor.
 
 Rust tests consume the checked-in fixture and require neither Node nor network access.

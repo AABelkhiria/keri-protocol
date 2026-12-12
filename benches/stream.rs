@@ -1,8 +1,4 @@
-//! Microbenchmarks for message-stream parsing.
-//!
-//! A witness, watcher or agent parses every message it receives before it can decide anything
-//! about it, over input an attacker controls. The composed message is the same inception event
-//! the attachment benchmarks use, with the group counts a receipted event carries in practice.
+//! Microbenchmarks for message-stream parsing, over a typical receipted inception event.
 
 use std::hint::black_box;
 
@@ -26,9 +22,8 @@ const WITNESS_SIGNATURE: &str =
 const RECEIPT_SIGNATURE: &str =
     "0BCeNL17UI34xJZBhC7GUkw8SoJoCIVSx4Kv6tHVroHY7AvRUWIy1bIpzA8VkvxLl6bJxD4Xr4IXiLrTXi66aBcG";
 
-/// One signed, receipted event: two controller signatures, three witness signatures, three
-/// receipt couples. Returns an empty vector if the pinned material fails to parse, which the
-/// first measurement makes obvious.
+/// One event with two controller signatures, three witness signatures and three receipt couples;
+/// empty if the pinned material fails to parse.
 fn composed(framing: AttachmentFraming) -> Vec<u8> {
     let Ok(event) = SerializedEvent::parse(EVENT.as_bytes()) else {
         return Vec::new();

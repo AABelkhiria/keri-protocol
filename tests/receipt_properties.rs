@@ -46,8 +46,7 @@ fn identifier_strategy() -> impl Strategy<Value = &'static str> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(192))]
 
-    /// Every receipt reads back into itself through the generic parser, and its sequence number
-    /// is written as lowercase hexadecimal without leading zeros.
+    /// Receipts read back into themselves, with the sequence number in canonical lowercase hex.
     #[test]
     fn a_receipt_reads_back_into_itself(sequence_number in sequence_strategy(), identifier in identifier_strategy()) {
         let receipt = fail(
@@ -66,8 +65,8 @@ proptest! {
         prop_assert_eq!(fail(read.identifier().qb64())?, identifier);
     }
 
-    /// Any other message kind, or a receipt with a field added, removed or reordered, is refused
-    /// with the error that names what was wrong.
+    /// Other kinds, and receipts with fields added, removed or reordered, are refused with a
+    /// matching error.
     #[test]
     fn near_misses_are_refused(
         sequence_number in sequence_strategy(),

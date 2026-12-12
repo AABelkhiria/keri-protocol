@@ -43,8 +43,7 @@ fn route_strategy() -> impl Strategy<Value = (u8, bool, Role, Scheme, Option<Str
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(160))]
 
-    /// Every route this crate writes reads back into itself through the generic parser, with the
-    /// SAID verified on the way.
+    /// Every written route reads back into itself with a verified SAID.
     #[test]
     fn every_route_reads_back_into_itself((kind, add, role, scheme, text) in route_strategy()) {
         let action = if add { RouteAction::Add } else { RouteAction::Cut };
@@ -89,8 +88,7 @@ proptest! {
         }
     }
 
-    /// A URL whose scheme differs from the declared one is refused, and one that agrees or has no
-    /// scheme is accepted.
+    /// A URL is refused exactly when its scheme differs from the declared one.
     #[test]
     fn url_schemes_must_agree(declared in scheme_strategy(), named in scheme_strategy(), path in "[a-z0-9.]{1,12}") {
         let result = LocationScheme::new(prefix(ENDPOINT)?, declared, format!("{named}://{path}"));

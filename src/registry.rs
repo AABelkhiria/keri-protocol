@@ -1,18 +1,10 @@
 //! TEL registry inception: the `vcp` event that creates a credential registry.
 //!
-//! This ports the pinned reference's `src/keri/core/vdring.ts`, whose only export is
-//! `vdr.incept`. The issuance and revocation TEL events are not constructed here.
+//! Mirrors signify-ts `vdring.ts` (`vdr.incept`).
 //!
-//! # Backers are text, not identifiers
-//!
-//! Backers are bounded text rather than [`IdentifierPrefix`] values, as in the reference, whose
-//! pinned unit test commits the string `'a backer'` into a registry identifier: refusing it would
-//! derive a different registry from the same inputs. The registry SAID seals whatever is given.
-//!
-//! # The nonce is required
-//!
-//! The nonce is a required builder input, exactly as a reply's timestamp is: a protocol crate
-//! reads no random source, so the client supplies its own randomness.
+//! Backers are bounded text, not [`IdentifierPrefix`] values: the reference test commits the
+//! string `'a backer'`, and refusing it would derive a different registry. The nonce is a required
+//! input because this crate reads no random source.
 
 use core::fmt;
 use std::collections::BTreeSet;
@@ -27,15 +19,12 @@ use crate::serialization::{
     IDENTIFIER_LABEL, KIND_LABEL, SAID_LABEL, SEQUENCE_LABEL, Sad, SadValue, SerializedEvent, VERSION_LABEL,
 };
 
-/// Field label carrying the issuing identifier; the registry's `ii`.
+/// Issuing identifier field label.
 pub const ISSUER_LABEL: &str = "ii";
-/// Field label carrying the registry nonce.
+/// Registry nonce field label.
 pub const NONCE_LABEL: &str = "n";
 
-/// Largest accepted nonce, in bytes.
-///
-/// The bound exists because the nonce is caller- or network-supplied text that is committed into
-/// the event, and a qualified nonce is 44 characters.
+/// Largest accepted nonce, in bytes; a qualified nonce is 44.
 pub const MAX_NONCE_BYTES: usize = 256;
 /// Largest accepted backer identifier, in bytes.
 pub const MAX_BACKER_BYTES: usize = 256;
@@ -69,21 +58,17 @@ pub enum RegistryError {
         /// Actual count.
         actual: usize,
     },
-    /// The same backer appears more than once; the reference's `Invalid baks … has duplicates`.
+    /// The same backer appears more than once.
     DuplicateBacker {
         /// Zero-based position of the repeated backer.
         index: usize,
     },
-    /// Backers were given alongside the no-backers configuration trait; the reference's
-    /// `… backers specified for NB vcp, 0 allowed`.
+    /// Backers were given with the no-backers configuration trait.
     BackersForbiddenByConfiguration {
         /// How many backers were given.
         count: usize,
     },
-    /// The backer threshold does not fit the backer list; the reference's `Invalid toad …`.
-    ///
-    /// With backers present the threshold must be between one and their count; with none it must
-    /// be zero.
+    /// The backer threshold is not in `1..=backers`, or not zero without backers.
     InvalidBackerThreshold {
         /// The threshold in question.
         threshold: u32,
@@ -142,10 +127,9 @@ impl From<EventError> for RegistryError {
     }
 }
 
-/// Builds a registry inception (`vcp`) event; the reference's `vdr.incept`.
+/// Builds a registry inception (`vcp`) event.
 ///
-/// The registry identifier is the event's own BLAKE3-256 digest, so it is derived, not chosen,
-/// and appears in both the `i` and `d` fields.
+/// The registry identifier is the event's BLAKE3-256 digest, in both `i` and `d`.
 ///
 /// ```
 /// use keri_protocol::prefix::IdentifierPrefix;
@@ -156,7 +140,7 @@ impl From<EventError> for RegistryError {
 /// let event = RegistryInceptionBuilder::new(issuer, "AHSNDV3ABI6U8OIgKaj3aky91ZpNL54I5_7-qwtC6q2s")
 ///     .build()?;
 ///
-/// // The pinned unit test's exact registry identifier.
+/// // The reference test's registry identifier.
 /// assert_eq!(event.identifier().qb64()?, "EDAsrwU75uoh8sii7w-KN-Txy2d0dhHiUP34TQVBJiPS");
 /// assert_eq!(event.sad().get_text("t"), Some("vcp"));
 /// # Ok(())
@@ -172,9 +156,7 @@ pub struct RegistryInceptionBuilder {
 }
 
 impl RegistryInceptionBuilder {
-    /// Starts a registry inception for the given issuer and nonce.
-    ///
-    /// The nonce makes the registry identifier unique per creation, and is a required input.
+    /// Starts a registry inception; the nonce makes the identifier unique.
     #[must_use]
     pub fn new(issuer: IdentifierPrefix, nonce: impl Into<String>) -> Self {
         Self {
@@ -186,38 +168,35 @@ impl RegistryInceptionBuilder {
         }
     }
 
-    /// Names the registry's backers; the reference's `baks`.
-    ///
-    /// Backers are committed as given — see the module documentation for why they are text.
+    /// Names the registry's backers (`baks`), committed as given.
     #[must_use]
     pub fn backers(mut self, backers: Vec<String>) -> Self {
         self.backers = backers;
         self
     }
 
-    /// Sets how many backer receipts an event needs; the reference's `toad`.
+    /// Sets how many backer receipts an event needs (`toad`).
     ///
-    /// Defaults to [`ample`] of the backer count, and to zero when there are no backers.
+    /// Defaults to [`ample`] of the backer count, or zero without backers.
     #[must_use]
     pub const fn backer_threshold(mut self, threshold: u32) -> Self {
         self.backer_threshold = Some(threshold);
         self
     }
 
-    /// Constrains what the registry may do; the reference's `cnfg`.
+    /// Constrains what the registry may do (`cnfg`).
     #[must_use]
     pub fn configuration(mut self, traits: Vec<ConfigurationTrait>) -> Self {
         self.configuration = traits;
         self
     }
 
-    /// Validates every field, derives the registry identifier, and serializes the event.
+    /// Validates, derives the registry identifier, and serializes the event.
     ///
     /// # Errors
     ///
-    /// Returns the bound, duplicate, configuration, and threshold refusals documented on
-    /// [`RegistryError`], and a layered [`RegistryError::Event`] for material that cannot be
-    /// encoded.
+    /// A [`RegistryError`] for a bound, duplicate, configuration or threshold refusal;
+    /// [`RegistryError::Event`] for unencodable material.
     pub fn build(self) -> Result<KeyEvent, RegistryError> {
         let threshold = self.validate()?;
         self.serialize(threshold)
@@ -349,13 +328,13 @@ mod tests {
     use super::*;
     use std::error::Error;
 
-    /// The issuer and nonce the pinned `vdring.test.ts` uses throughout.
+    /// Issuer and nonce from signify-ts `vdring.test.ts`.
     const ISSUER: &str = "ECJIoBpEcCWMzvquk861dXP8JJZ-vbmJczlDR-NYcE3g";
     const NONCE: &str = "AHSNDV3ABI6U8OIgKaj3aky91ZpNL54I5_7-qwtC6q2s";
-    /// The pinned registry identifier and event bytes for the no-backer case.
+    /// Registry identifier and bytes for the no-backer case.
     const PINNED_PREFIX: &str = "EDAsrwU75uoh8sii7w-KN-Txy2d0dhHiUP34TQVBJiPS";
     const PINNED_RAW: &str = r#"{"v":"KERI10JSON00010f_","t":"vcp","d":"EDAsrwU75uoh8sii7w-KN-Txy2d0dhHiUP34TQVBJiPS","i":"EDAsrwU75uoh8sii7w-KN-Txy2d0dhHiUP34TQVBJiPS","ii":"ECJIoBpEcCWMzvquk861dXP8JJZ-vbmJczlDR-NYcE3g","s":"0","c":[],"bt":"0","b":[],"n":"AHSNDV3ABI6U8OIgKaj3aky91ZpNL54I5_7-qwtC6q2s"}"#;
-    /// The pinned backer case, whose backer is the unvalidated string `a backer`.
+    /// Registry identifier with the backer `a backer`.
     const PINNED_BACKER_PREFIX: &str = "ENlghG6_krj9YMzy5-E3j5sEjsd6FR1nskBtbtSQGOFL";
 
     fn issuer() -> Result<IdentifierPrefix, Box<dyn Error>> {
@@ -368,8 +347,7 @@ mod tests {
 
     #[test]
     fn the_pinned_registry_inception_is_reproduced() -> Result<(), Box<dyn Error>> {
-        // With an explicit zero threshold, and with the threshold left to its default: the
-        // pinned unit test asserts both produce the same bytes.
+        // Explicit zero and default thresholds give the same bytes.
         for event in [builder()?.backer_threshold(0).build()?, builder()?.build()?] {
             assert_eq!(event.raw(), PINNED_RAW.as_bytes());
             assert_eq!(event.identifier().qb64()?, PINNED_PREFIX);
@@ -383,8 +361,7 @@ mod tests {
 
     #[test]
     fn the_pinned_backer_case_commits_unvalidated_text() -> Result<(), Box<dyn Error>> {
-        // The reference's own vector commits the string `a backer` — not an identifier — which
-        // is why backers are text here. Explicit and defaulted thresholds agree at one backer.
+        // Explicit and default thresholds agree at one backer.
         for event in [
             builder()?
                 .backers(vec!["a backer".to_owned()])
@@ -439,7 +416,6 @@ mod tests {
 
     #[test]
     fn the_backer_threshold_must_fit_the_backers() -> Result<(), Box<dyn Error>> {
-        // The pinned rejections: zero over one backer, and one over none.
         assert!(matches!(
             builder()?
                 .backers(vec!["a backer".to_owned()])
@@ -474,13 +450,12 @@ mod tests {
     fn the_default_threshold_is_ample_and_written_in_hexadecimal() -> Result<(), Box<dyn Error>> {
         let backers: Vec<String> = (0..5).map(|index| format!("backer-{index}")).collect();
         let event = builder()?.backers(backers.clone()).build()?;
-        // Ample of five under the weak majority.
         assert_eq!(
             event.sad().get_text("bt"),
             Some(format!("{:x}", ample(5, None, AmpleMode::Weak)?).as_str())
         );
 
-        // An explicit threshold above nine is written in hexadecimal, as `toString(16)` writes it.
+        // Hexadecimal, as the reference's `toString(16)`.
         let many: Vec<String> = (0..12).map(|index| format!("backer-{index}")).collect();
         let event = builder()?.backers(many).backer_threshold(10).build()?;
         assert_eq!(event.sad().get_text("bt"), Some("a"));
@@ -517,7 +492,6 @@ mod tests {
         assert_eq!(event.serialized().size(), event.raw().len());
         let reparsed = SerializedEvent::parse(event.raw())?;
         assert_eq!(reparsed.sad(), event.sad());
-        // The registry identifier is the event's own digest, in both fields.
         assert_eq!(event.sad().get_text("i"), event.sad().get_text("d"));
         assert!(event.identifier().is_digestive());
         assert_eq!(event.identifier().qb64()?, event.said().qb64()?);
